@@ -1,0 +1,56 @@
+[package]
+name = "clipstack"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = [
+    "NSApplication",
+    "NSButton",
+    "NSColor",
+    "NSEvent",
+    "NSFont",
+    "NSImage",
+    "NSLayoutAnchor",
+    "NSLayoutConstraint",
+    "NSMenu",
+    "NSNotification",
+    "NSPasteboard",
+    "NSPanel",
+    "NSResponder",
+    "NSScrollView",
+    "NSSearchField",
+    "NSStatusBar",
+    "NSStatusBarButton",
+    "NSStackView",
+    "NSTableCellView",
+    "NSTableColumn",
+    "NSTableView",
+    "NSUserInterfaceLayout",
+    "NSTextField",
+    "NSVisualEffectView",
+    "NSWindow",
+] }
+objc2-foundation = { version = "0.3", features = [
+    "NSArray",
+    "NSData",
+    "NSGeometry",
+    "NSIndexSet",
+    "NSNotification",
+    "NSURL",
+    "NSString",
+    "NSTimer",
+] }
+objc2-core-foundation = "0.3"
+objc2-quartz-core = { version = "0.3", features = ["CALayer"] }
+block2 = "0.6"
+redb = "5.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+bincode = { version = "2", features = ["serde"] }
+blake3 = "1"
+
+[profile.release]
+lto = "thin"
+strip = true
