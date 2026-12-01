@@ -87,7 +87,7 @@ impl Store {
         preview: String,
         reps: Vec<(String, Vec<u8>)>,
     ) -> StoreResult<InsertOutcome> {
-        let now = now_ms();
+        let now = crate::model::now_ms();
 
         if let Some(&id) = self.by_hash.get(&hash) {
             let Some(pos) = self.items.iter().position(|m| m.id == id) else {
@@ -205,13 +205,6 @@ impl Store {
             bincode::serde::decode_from_slice::<Reps, _>(v.value(), bincode::config::standard())?;
         Ok(Some(reps.reps))
     }
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
 }
 
 #[cfg(test)]
