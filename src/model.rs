@@ -135,3 +135,38 @@ pub fn png_dimensions(data: &[u8]) -> Option<(u32, u32)> {
         None
     }
 }
+
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+/// 相对时间文案("刚刚" / "3 分钟前" / …)
+pub fn rel_time(epoch_ms: u64) -> String {
+    let diff_s = now_ms().saturating_sub(epoch_ms) / 1000;
+    match diff_s {
+        0..=59 => "刚刚".to_string(),
+        60..=3599 => format!("{} 分钟前", diff_s / 60),
+        3600..=86399 => format!("{} 小时前", diff_s / 3600),
+        d if d < 7 * 86400 => format!("{} 天前", d / 86400),
+        _ => {
+            // 超过一周:显示 MM-DD
+            let secs = epoch_ms / 1000;
+            let days = secs / 86400;
+            // 1970-01-01 是周四;简单 civil 算法(Howard Hinnant)求 y-m-d
+            let z = days + 719468;
+            let era = z / 146097;
+            let doe = z % 146097;
+            let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+            let y = yoe + era * 400;
+            let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+            let mp = (5 * doy + 2) / 153;
+            let d = doy - (153 * mp + 2) / 5 + 1;
+            let m = if mp < 10 { mp + 3 } else { mp - 9 };
+            let y = if m <= 2 { y + 1 } else { y };
+            format!("{y:04}-{m:02}-{d:02}")
+        }
+    }
+}
