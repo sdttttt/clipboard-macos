@@ -1,0 +1,25 @@
+[package]
+name = "gpui-spike"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gpui = "0.2.2"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = [
+    "NSApplication",
+    "NSButton",
+    "NSImage",
+    "NSPanel",
+    "NSStatusBar",
+    "NSStatusBarButton",
+    "NSStatusItem",
+    "NSView",
+    "NSVisualEffectView",
+    "NSWindow",
+] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSString"] }
+block2 = "0.6"
+
+[profile.dev]
+debug = 0

@@ -3,7 +3,6 @@
 //! macOS 没有公开的剪贴板变更通知,轮询 `changeCount` 是行业标准做法。
 
 use objc2::rc::Retained;
-use objc2::{ClassType, MainThreadMarker};
 use objc2_app_kit::NSPasteboard;
 use objc2_foundation::{NSData, NSString};
 
@@ -27,7 +26,7 @@ pub struct Clipboard {
 
 impl Clipboard {
     pub fn new() -> Self {
-        let count = unsafe { NSPasteboard::generalPasteboard().changeCount() };
+        let count = NSPasteboard::generalPasteboard().changeCount();
         Self { last_count: count }
     }
 
@@ -119,15 +118,11 @@ impl Clipboard {
 /// 把 `reps` 写回系统剪贴板:clearContents 后逐类型 setData,保留完整表示
 pub fn write_back(reps: &[(String, Vec<u8>)]) {
     let pb = NSPasteboard::generalPasteboard();
-    unsafe {
-        pb.clearContents();
-    }
+    pb.clearContents();
     for (uti, data) in reps {
         let ns = NSString::from_str(uti);
         let d = NSData::with_bytes(data);
-        unsafe {
-            pb.setData_forType(Some(&d), &ns);
-        }
+        pb.setData_forType(Some(&d), &ns);
     }
 }
 

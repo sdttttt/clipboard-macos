@@ -1,28 +1,38 @@
-//! ClipStack — 纯 Rust + AppKit 的 macOS 剪贴板历史工具
+//! ClipStack — macOS 剪贴板历史工具(gpui 混合架构)
 //!
-//! 模块划分:
-//! - `model`  数据模型与 UTI 常量
-//! - `store`  redb 持久层 + 内存权威索引
-//! - `clipboard`  NSPasteboard 轮询 / 读取 / 写回
-//! - `ui`     状态单例 + nonactivating 面板 + 列表 + 状态栏图标
+//! 架构:AppKit 保留捕获/存储/写回/状态栏;面板 UI 用 gpui(PopUp 毛玻璃
+//! 窗口 + uniform_list)。装配全部在 `Application::new().run` 闭包内——
+//! 任何 AppKit 调用提前于 gpui 初始化,会先创建原生 NSApplication,导致
+//! gpui 的 GPUIApplication ivar 挂载失败而 panic。
+//!
+//! **热键在 helper 子进程**(`--hotkey-helper`):gpui 进程内访问过
+//! NSPasteboard 后 Carbon 热键 handler 永久不再派发(2026-12-02 实证,
+//! 纯 AppKit 正常),故主进程只监听 helper 发来的 Unix socket 通知。
+//!
+//! 单实例:redb 文件锁保证主进程唯一(Store::open 失败即退出)。
 
 mod clipboard;
+mod hotkey;
 mod model;
 mod store;
 mod ui;
 
 use std::path::PathBuf;
 
+use gpui::{
+    actions, px, prelude::*, App, Application, Bounds, KeyBinding, WindowBackgroundAppearance,
+    WindowBounds, WindowKind, WindowOptions,
+};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
-use objc2_foundation::{NSString, NSTimer};
 
 use clipboard::Clipboard;
 use store::Store;
-use ui::AppState;
+use ui::{panel_ui::PanelUi, window_ctl, AppGlobals};
+
+actions!(clipstack, [Quit]);
 
 /// 数据文件:$HOME/Library/Application Support/ClipStack/history.redb
-/// (Application Support 路径用 HOME 手拼,避免引入 NSFileManager 绑定)
 fn db_path() -> PathBuf {
     let home = std::env::var_os("HOME").expect("HOME 未设置");
     PathBuf::from(home)
@@ -31,18 +41,42 @@ fn db_path() -> PathBuf {
 }
 
 fn main() {
-    let mtm = MainThreadMarker::new().expect("ClipStack 必须在主线程启动");
-    let dump = std::env::var_os("CLIPSTACK_DUMP").is_some();
+    // ---- helper 模式:只注册热键 + 泵事件,绝不初始化 gpui / 碰剪贴板 ----
+    if std::env::args().any(|a| a == "--hotkey-helper") {
+        hotkey::run_helper();
+        return;
+    }
 
-    unsafe {
+    let dump = std::env::var_os("CLIPSTACK_DUMP").is_some();
+    let autoshow = std::env::var_os("CLIPSTACK_AUTOSHOW").is_some();
+
+    Application::new().run(move |cx: &mut App| {
+        // 键位:Cmd+Q 退出(顺带回收 helper)+ 搜索框编辑键
+        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+        cx.on_action(|_: &Quit, cx| {
+            hotkey::kill_helper();
+            cx.quit();
+        });
+        ui::search_field::bind_keys(cx);
+
+        let mtm = unsafe { MainThreadMarker::new_unchecked() };
+
+        // ---- 状态栏 ----
+        let status_item = ui::create_status_item(mtm);
+        ui::STATUS_ITEM.with(|c| *c.borrow_mut() = Some(status_item));
+
+        // ---- 全局快捷键:spawn helper 子进程 + 监听其 socket ----
+        hotkey::spawn_helper();
+        let hotkey_rx = hotkey::start_listener();
+
         let app = NSApplication::sharedApplication(mtm);
         app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
 
-        // ---- 持久层 ----
+        // ---- 持久层(redb 文件锁兼作单实例保护)----
         let store = match Store::open(&db_path()) {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("[ClipStack] 打开存储失败: {e}");
+                eprintln!("[ClipStack] 打开存储失败(已有实例在运行?): {e}");
                 std::process::exit(1);
             }
         };
@@ -60,56 +94,117 @@ fn main() {
             }
         }
 
-        // ---- UI 组装(状态机接管 store/reader)----
-        let mut state = AppState::create(mtm, store, Clipboard::new());
-        state.refresh(true);
-        ui::APP.with(|cell| *cell.borrow_mut() = Some(std::rc::Rc::new(state)));
+        // ---- GPUI 面板窗口(show:false;首次呼出时精确锚定状态栏下方)----
+        let screen = ui::main_screen_frame(mtm);
+        let (w, h) = (window_ctl::PANEL_WIDTH, window_ctl::PANEL_HEIGHT);
+        let bounds = Bounds {
+            origin: gpui::point(
+                px((screen.origin.x + screen.size.width) as f32 - w as f32 - 40.0),
+                px((screen.origin.y + screen.size.height) as f32 - h as f32 - 60.0),
+            ),
+            size: gpui::size(px(w as f32), px(h as f32)),
+        };
+        let handle = cx
+            .open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: None,
+                    focus: false,
+                    show: false,
+                    kind: WindowKind::PopUp,
+                    is_movable: false,
+                    window_background: WindowBackgroundAppearance::Blurred,
+                    ..Default::default()
+                },
+                |_, cx| {
+                    let entity = cx.new(|pcx| PanelUi::new(pcx));
+                    ui::set_panel_entity(entity.clone());
+                    entity
+                },
+            )
+            .expect("open panel window");
 
-        // ---- 轮询:0.5s 检查 changeCount,变化则读取入库 ----
-        // timer 持有 block,block 经 APP 单例访问状态,不捕获 Rust 数据
-        let timer_block = block2::RcBlock::new(move |_timer: std::ptr::NonNull<NSTimer>| {
-            ui::with_borrow(|st| {
-                if let Some(st) = st {
-                    if let Some(outcome) = st.poll_capture() {
-                        if dump {
-                            eprintln!("[ClipStack] 捕获入库 {outcome:?}");
-                        }
+        // ---- 状态桥 ----
+        ui::set_panel_handle(handle);
+        let panel = ui::take_panel_entity().expect("panel root entity");
+        cx.set_global(AppGlobals {
+            store,
+            reader: Clipboard::new(),
+        });
+        ui::set_bridge(ui::Bridge {
+            app: cx.to_async(),
+            panel,
+        });
+        ui::refresh_panel(cx, true);
+        window_ctl::retune_blur_material();
+
+        // ---- 点外关闭(app 激活通知)----
+        let watcher = ui::install_app_switch_watcher();
+        std::mem::forget(watcher);
+
+        // ---- 热键通知轮询(50ms;helper socket → toggle)----
+        cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(50))
+                    .await;
+                let mut toggled = false;
+                while hotkey_rx.try_recv().is_ok() {
+                    toggled = true;
+                }
+                if toggled {
+                    let _ = cx.update(ui::toggle_panel_in);
+                }
+            }
+        })
+        .detach();
+
+        // ---- 轮询:0.5s 检查 changeCount(gpui async 主循环,主线程执行)----
+        cx.spawn({
+            let dump = dump;
+            async move |cx: &mut gpui::AsyncApp| {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(500))
+                        .await;
+                    let outcome = cx.update(|cx| ui::poll_capture_in(cx));
+                    if dump
+                        && let Ok(Some(o)) = outcome
+                    {
+                        eprintln!("[ClipStack] 捕获入库 {o:?}");
                     }
                 }
-            });
-        });
-        let timer = NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.5, true, &timer_block);
-        // 保持 timer 存活(app.run() 永不返回,leak-by-design)
-        std::mem::forget(timer);
+            }
+        })
+        .detach();
 
-        // 调试开关:CLIPSTACK_AUTOSHOW=1 时启动 1 秒后自动弹出面板并打印 UI 状态
-        if std::env::var_os("CLIPSTACK_AUTOSHOW").is_some() {
-            let show_block = block2::RcBlock::new(move |_t: std::ptr::NonNull<NSTimer>| {
-                ui::with_borrow(|s| {
-                    if let Some(s) = s {
-                        s.show_panel();
-                    }
-                });
-                ui::with_borrow(|s| {
-                    if let Some(s) = s {
-                        unsafe {
-                            eprintln!(
-                                "[ClipStack] AUTOSHOW: panel_visible={} rows={} selected={:?} key={:?} frame={:?}",
-                                s.panel_visible(),
-                                s.table.numberOfRows(),
-                                s.selected_row(),
-                                s.panel.isKeyWindow(),
-                                s.panel.frame(),
-                            );
-                        }
-                    }
-                });
-            });
-            let show_timer =
-                NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.2, false, &show_block);
-            std::mem::forget(show_timer);
+        // ---- 调试:CLIPSTACK_AUTOSHOW=1 启动 1.2s 后自动呼出面板 ----
+        if autoshow {
+            cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(1200))
+                    .await;
+                let _ = cx.update(ui::show_panel_in);
+                eprintln!(
+                    "[ClipStack] AUTOSHOW: visible={}",
+                    ui::window_ctl::panel_visible()
+                );
+            })
+            .detach();
         }
 
-        app.run();
-    }
+        // ---- 调试:CLIPSTACK_SEARCH=词 启动 2.5s 后注入搜索词(验证过滤)----
+        if let Some(term) = std::env::var_os("CLIPSTACK_SEARCH") {
+            let term = term.to_string_lossy().to_string();
+            cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(2500))
+                    .await;
+                let _ = cx.update(|cx| ui::set_search_query(term, cx));
+            })
+            .detach();
+        }
+
+        eprintln!("[ClipStack] 启动完成:Option+V 呼出面板,Cmd+Q 退出");
+    });
 }

@@ -19,6 +19,7 @@ objc2-app-kit = { version = "0.3", features = [
     "NSPasteboard",
     "NSPanel",
     "NSResponder",
+    "NSScreen",
     "NSScrollView",
     "NSSearchField",
     "NSStatusBar",
@@ -30,6 +31,7 @@ objc2-app-kit = { version = "0.3", features = [
     "NSUserInterfaceLayout",
     "NSTextField",
     "NSVisualEffectView",
+    "NSWorkspace",
     "NSWindow",
 ] }
 objc2-foundation = { version = "0.3", features = [
@@ -45,11 +47,13 @@ objc2-foundation = { version = "0.3", features = [
 objc2-core-foundation = "0.3"
 objc2-quartz-core = { version = "0.3", features = ["CALayer"] }
 block2 = "0.6"
+gpui = "0.2.2"
 redb = "5.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 bincode = { version = "2", features = ["serde"] }
 blake3 = "1"
+unicode-segmentation = "1"
 
 [profile.release]
 lto = "thin"
