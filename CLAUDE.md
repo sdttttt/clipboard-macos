@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-ClipStack — macOS 剪贴板历史工具,**纯 Rust + objc2 调用 AppKit**,不写任何 Objective-C。菜单栏常驻(LSUIElement),弹出 nonactivating 面板搜索历史并写回剪贴板。bundle id `dev.kms.clipstack`。
+ClipStack — macOS 剪贴板历史工具,**gpui 混合架构**:AppKit(经 objc2)保留捕获/存储/写回/状态栏图标/Carbon 热键,面板 UI 用 gpui 0.2.2(PopUp 毛玻璃窗口 + uniform_list 虚拟化列表 + 带 IME 的搜索框)。菜单栏常驻(LSUIElement 语义),Option+V 呼出面板搜索历史并写回剪贴板。bundle id `dev.kms.clipstack`。
 
 ## 常用命令
 
@@ -12,18 +12,16 @@ ClipStack — macOS 剪贴板历史工具,**纯 Rust + objc2 调用 AppKit**,不
 # 构建并组装 .app(release + ad-hoc 签名)——一切运行验证都用这个产物
 ./scripts/bundle.sh
 
-# 全量测试
+# 全量测试(store 单测)
 cargo test
 
-# 运行单个测试(例)
-cargo test insert_dedup_bump_evict_roundtrip
-
-# 前台运行(可见 stdout/stderr,调试用;直跑二进制无需 bundle 也可工作)
-build/ClipStack.app/Contents/MacOS/clipstack
+# 前台运行(可见 stdout/stderr,调试用;dev 或 bundle 产物均可)
+./build/ClipStack.app/Contents/MacOS/clipstack
 
 # 调试开关
-CLIPSTACK_DUMP=1 …      # 启动时 dump 全部条目 + 捕获时打印
-CLIPSTACK_AUTOSHOW=1 …  # 启动 1.2s 后自动弹面板并打印 UI 状态(截图验证替代)
+CLIPSTACK_DUMP=1 …       # 启动 dump 条目 + 捕获时打印 + 打印全部窗口类名
+CLIPSTACK_AUTOSHOW=1 …   # 启动 1.2s 后自动弹面板并打印状态
+CLIPSTACK_SEARCH=词 …    # 启动 2.5s 后注入搜索词(自动化验证过滤)
 
 # UI 运行态下模拟复制(触发 changeCount 轮询入库)
 echo "content" | pbcopy
@@ -31,59 +29,56 @@ echo "content" | pbcopy
 
 数据文件:`~/Library/Application Support/ClipStack/history.redb`。删除该文件即重置历史。
 
-## 架构
+## 架构(gpui 混合)
 
-### 线程模型:单线程,无 worker
+### 分层
 
-全部逻辑跑在主线程 `NSApplication::run` 的 runloop 上。轮询 NSTimer(0.5s)读 `NSPasteboard.changeCount` → 读条目 → redb 写入 → UI 刷新,全部同步完成。redb 写事务 fsync 约几毫秒,轮询场景无感;不需要 async / worker 线程。
+- **AppKit 保留**:`clipboard.rs`(NSPasteboard 轮询/读取/write_back)、`store.rs`(redb)、`model.rs`、`hotkey.rs`(Carbon RegisterEventHotKey)、状态栏(NSStatusBar + NSStatusItem,target/action)
+- **gpui 承担**:`panel_ui.rs`(面板视图 Entity)、`search_field.rs`(单行搜索框,input.rs 裁剪,**含完整 EntityInputHandler/IME**)、`window_ctl.rs`(经 NSApp.windows 找 GPUIPanel 指针做显隐/锚定/材质/高度)
+- **状态桥**(`ui/mod.rs`):`AppGlobals`(gpui Global,权威数据 store+reader)+ `Entity<PanelUi>`(视图快照 items/selected)。**`refresh_panel` 是唯一把 store 状态推给视图的入口**
 
-### 状态机:`src/ui/mod.rs` 的 `AppState`
+### gpui 世界的铁律(高频 panic 源,改代码必读)
 
-**所有** ObjC 回调(timer block、event monitor、target/action、table dataSource/delegate)经 `thread_local! APP: RefCell<Option<Rc<AppState>>>` 访问状态(入口函数 `with_borrow` / `on_*` / `poll_capture`)。
+1. **所有 AppKit 调用必须在 `Application::new().run(move |cx|…)` 闭包内**。更早调用 `NSStatusBar::systemStatusBar()` 等会提前创建**原生** NSApplication shared 实例,gpui 之后 `[GPUIApplication sharedApplication]` 拿到它挂 `platform` ivar 时 panic("Ivar platform not found on class NSApplication")。
+2. **AppCell(gpui 的 App 内部 RefCell)不可重入**:`AsyncApp::update` 与其闭包内任何路径再次触发 `AsyncApp::update` = `RefCell already borrowed` panic。因此:
+   - 业务函数提供 **App 上下文版**(`show_panel_in(cx)`、`poll_capture_in(cx)`、`set_search_query(term, cx)`),async/NSTimer 场景各用一层 update 包装,**绝不在 update 闭包里再调桥版**;
+   - `setFrame_display`(窗口 resize)会同步触发 gpui 的 on_resize 回调(内部走 AsyncApp::update)——**窗口几何操作必须 `cx.defer` 推迟**到 update 周期外(`refresh_panel` 里的 `resize_to_rows` 即如此)。
+3. **gpui 0.2.2 的 `cx.observe` 回调跑在本 Entity 的 update 上下文里**:回调里读/写同一 Entity 会 double-lease;要刷新时用 `cx.defer`。
+4. `WindowHandle::root()` 是 test-only API;Entity 只能在 open_window 的 build 闭包里生成后存 thread_local(`set_panel_entity`)。
+5. gpui 的 `Modifiers`:macOS 的 Command = `modifiers.secondary()`(字段 `platform`)。
+6. 搜索框键盘键位绑定 context `"SearchField"`;面板级导航(↑↓/Enter/Esc/Cmd+1..9/Cmd+Backspace)在 PanelUi 根 div `on_key_down`(context `"Panel"`)统一处理,未匹配按键放行给搜索框。**Home/End 归属搜索框光标移动**;列表首/尾用 Cmd+↑/Cmd+↓。搜索框**禁止**绑定 Cut/Copy(写剪贴板 = 污染历史)。
 
-**重入安全是核心约束**:ObjC 方法会同步触发回调(`setStringValue` → `controlTextDidChange`、`reloadData` → `numberOfRows/viewForRow`、`selectRowIndexes` → `selectionDidChange`)。因此:
-- `AppState` 用 `Rc` 共享 + **字段级** `RefCell`/`Cell`(store、reader、filtered 用 RefCell;selected 用 Cell),方法全部取 `&self`;
-- 任何 ObjC 调用之前必须已释放内部 borrow。改代码时警惕:方法内先做完所有 `borrow_mut` 再调 AppKit,反之会 `RefCell already mutably borrowed` panic。
+### 数据流
 
-事件流:
 ```
-NSTimer 0.5s ──→ AppState::poll_capture ──→ reader.poll() ─→ store.insert_or_bump() ─→ refresh()
-NSEvent monitor(键盘/鼠标)──→ on_key_down / on_local_mouse_down ──→ AppState 动作
-status item button / table 双击 ──→ AppController(target/action sel!togglePanel: / sel!pasteSelected:)
+gpui async 轮询(0.5s,foreground executor = 主线程)
+  → poll_capture_in: reader.poll() → store.insert_or_bump() → refresh_panel
+refresh_panel: 读搜索词(Entity)→ 过滤 store.all() → panel.update{items,selected} + cx.notify
+搜索输入: SearchField set_content → cx.notify → observe(defer) → refresh_panel
+热键/状态栏: Carbon handler / target-action → on_toggle_hotkey → show_panel_in / hide
+面板键盘: PanelUi on_key_down → move/paste/delete(写操作后 cx.defer 刷新)
 ```
 
-键盘经 **local event monitor** 拦截(Esc=53 关闭、↓=125/↑=126、Enter=36/76 粘贴、Cmd+Backspace=51 删除),搜索框可正常输入靠放行其余按键。点外关闭 = local monitor(面板外点击)+ global monitor(其他 app 点击)。
+### 关键约束:gpui 主线程 + redb 写入
 
-### 存储层:`src/store.rs`
+轮询在 gpui foreground executor(主线程)执行;redb 写事务 fsync 约几毫秒,0.5s 轮询无感,无需 worker。`BackgroundExecutor::timer` 跑在**后台线程**,绝不能在里面碰 NSPasteboard/NSPanel。
 
-redb 5.0 单文件双表,**内存是权威,redb 只持久化**:
-- `items`: u64 id → JSON `ItemMeta`(小、高频改写)
-- `contents`: u64 id → bincode `Reps`(大对象、写一次读多次;两表分离避免改时间戳重写图片)
+## objc2 / AppKit 关键约定
 
-启动时全量加载进 `Vec<ItemMeta>`(按 last_used_at 重建新→旧顺序)+ `HashMap<hash, id>` 去重索引。排序/搜索(小写子串)/去重/清理全在内存;每次变更一个写事务落盘。条目上限 500,从最旧端淘汰非 pinned;`compact(CompactionMode::Balanced)` 只在启动时调(要求独占无事务)。
+- 宏是 `define_class!`(属性放 struct 前,`#[unsafe(method(..))]`,协议父链全部显式 impl)。**方法必须挂在它声明的协议上**:`tableView:viewForTableColumn:row:` 属 NSTableViewDelegate(放 DataSource 的 impl 运行时 panic)、`controlTextDidChange:` 属 NSControlTextEditingDelegate(挂 NSSearchFieldDelegate panic)。
+- `NSStatusBar::systemStatusBar()` 不带 mtm;`NSStatusBarButton::window()` 也不带;以编译错误为准。objc2-app-kit 源码在 `~/.cargo/registry/src/*/objc2-app-kit-0.3.2/src/generated/`,直接 grep 最快。
+- `NSStatusBar` 不持有 status item,`NSStatusItem` 存 `ui::STATUS_ITEM`(thread_local)保活;NSButton 的 target 是 unsafe unretained,controller `mem::forget`。
+- edition 2024:`unsafe fn` 内部的 unsafe 操作仍需显式 `unsafe {}` 块(unsafe_op_in_unsafe_fn)。
 
-schema 迁移靠 `ItemMeta.v` 字段 + serde `#[serde(default)]` 加字段;**不要**给条目类型用 redb-derive(其编码跟随 redb 版本破坏性变更)。
+## Carbon 热键
 
-### 剪贴板读取:`src/clipboard.rs`
+`RegisterEventHotKey` **`out_ref` 必须是有效指针**(传 NULL 返回 -50);options 用 0(不独占);handler 经 `InstallEventHandler(GetApplicationEventTarget())` 装在注册之前。重复注册同一组合键返回 -9878(属预期)。
 
-无公开变更通知 API,轮询 `changeCount` 是唯一方案。读取规则:
-- 含 `org.nspasteboard.ConcealedType`(密码管理器)或 `TransientType` → 跳过
-- 按已知 UTI 逐个 `dataForType:` 拉取完整 representation 集合(text+rtf+html / png / tiff / file-url)
-- hash = blake3(主 representation);单条目总量 > 10MB 不记录
-- 写回(`write_back`)= `clearContents` + 逐类型 `setData:forType:`;写回产生的 changeCount 变化由轮询自然捕获,hash 去重使其成为"置顶"而非重复行
+## 构建
 
-### UI 构建:`src/ui/panel.rs`
-
-`NSPanel` 子类 `ClipPanel`,styleMask = `NonactivatingPanel | Borderless`(不抢焦点),重写 `canBecomeKeyWindow → YES`(否则搜索框无法输入),level = 3(floating),毛玻璃 = `NSVisualEffectView`(HUDWindow)+ layer 圆角。**表格是 cell-based**:`viewForRow` 存在但 AppKit 校验只认 `objectValueForTableColumn`(返回 `preview\n副行` 字符串),删掉它会触发 "Illegal NSTableView data source" 且不渲染任何行。
-
-## objc2 / AppKit 关键约定(高频坑)
-
-- **宏是 `define_class!`**(objc2 0.6 起,`declare_class!` 已废弃只报错)。语法:属性(`#[unsafe(super(...))]`、`#[thread_kind = MainThreadOnly]`、`#[name = "..."]`)放在 `struct X;` **之前**;方法属性 `#[unsafe(method(selector:))]`;协议实现写在宏内且**父协议链必须全部显式 `unsafe impl`**(如 NSSearchFieldDelegate ← NSTextFieldDelegate ← NSControlTextEditingDelegate ← NSObjectProtocol)。
-- **API 形状以编译错误为准**,不要按记忆猜:`NSStatusBar::systemStatusBar()` 不带 mtm,`NSView::window(mtm)` 带;`setData_forType(Some(&d), &ns)` 参数是 Option;`NSVisualEffectMaterial::HUDWindow`(大写);类方法如 `labelWithString(string, mtm)` 参数顺序各异。objc2 绑定源码在 `~/.cargo/registry/src/*/objc2-app-kit-0.3.2/src/generated/`,直接 grep 最快。
-- objc2-app-kit 的 feature 按类开(Cargo.toml 列表按需追加);没有 `macos_11_0` 之类版本 feature,协议也没有独立 feature(跟随主类)。**NSNotification 属于 objc2-foundation 不是 app-kit**。
-- edition 2024:AppKit 调用全部 `unsafe`,函数体内必须显式 `unsafe {}` 块。
-- `NSStatusBar` 不持有 status item,`NSStatusItem` 必须自己保活(现存在 `AppState.status_item`)。
+- gpui 的 build.rs 需要 Metal Toolchain:`.cargo/config.toml` 已设 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`(完整 Xcode 26+ 需一次性 `xcodebuild -downloadComponent MetalToolchain`,约 30–60 分钟)。
+- release profile:lto=thin + strip。**release 与 dev 的异步时序不同——修复重入类 bug 后必须双跑验证**(dev 不 panic ≠ release 不 panic,AUTOSHOW 三连是标准回归)。
 
 ## 未实施(后续里程碑)
 
-M3+:全局快捷键(RegisterEventHotKey,Carbon extern,无需权限)、模拟 Cmd+V 粘贴(需辅助功能权限引导)、图片缩略图、来源 app 图标(私有 API)、偏好设置、开机启动(SMAppService)。回贴决策:第一版仅写回剪贴板,不做模拟粘贴。
+M4+:图片缩略图、来源 app 图标(私有 API)、模拟 Cmd+V 粘贴(需辅助功能权限引导)、pinned 交互、偏好设置(热键可配置)、开机启动(SMAppService)、状态栏右键菜单(退出入口的规范化;当前 Cmd+Q)。回贴决策:仅写回剪贴板,不做模拟粘贴。

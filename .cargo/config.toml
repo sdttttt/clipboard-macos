@@ -1,0 +1,3 @@
+[env]
+# 完整 Xcode(spike 验证过:gpui build.rs 的 xcrun metal 需要 Metal Toolchain)
+DEVELOPER_DIR = "/Applications/Xcode.app/Contents/Developer"
