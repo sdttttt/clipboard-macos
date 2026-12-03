@@ -67,6 +67,8 @@ refresh_panel: 读搜索词(Entity)→ 过滤 store.all() → panel.update{items
 
 `src/input_cursor.rs` 用 AXUIElement(ApplicationServices)取焦点控件插入点:系统范围 → `AXFocusedUIElement` → `AXSelectedTextRange` → `AXBoundsForRange`(AXValue<CGRect>,CG 全局坐标/主屏左上)。需要用户在 **系统设置 → 隐私与安全性 → 辅助功能** 手动授权;未授权/取不到时 `caret_screen_point()` 返回 None,面板回退状态栏锚定。ad-hoc 重建后授权可能失效需重勾。`AXUIElementSetMessagingTimeout(0.5s)` 防止目标 app 卡死拖慢呼出。
 
+**TCC 责任进程陷阱(2026-12-03 实证)**:从终端直接运行 `target/.../clipstack` 或 `build/ClipStack.app/Contents/MacOS/clipstack` 时,进程会继承终端(T3 Code/iTerm 等)的辅助功能权限,`AXIsProcessTrusted()` 返回 true——这会**掩盖 ClipStack 自身未授权**的问题。验证权限相关功能(光标锚定、自动粘贴)必须经 LaunchServices 启动(`open -n --stderr /tmp/clipstack.log /Applications/ClipStack.app`),与用户 Finder 双击的行为一致。首次呼出面板/首次粘贴失败时,`input_cursor::request_trust_once()` 会弹系统授权引导并打日志。
+
 ### 关键约束:gpui 主线程 + redb 写入
 
 轮询在 gpui foreground executor(主线程)执行;redb 写事务 fsync 约几毫秒,0.5s 轮询无感,无需 worker。`BackgroundExecutor::timer` 跑在**后台线程**,绝不能在里面碰 NSPasteboard/NSPanel。

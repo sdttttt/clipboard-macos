@@ -79,6 +79,12 @@ pub fn show_panel_in(cx: &mut App) {
     if window_ctl::panel_visible() {
         return;
     }
+    // 光标定位与自动粘贴都依赖辅助功能权限。未授权时在首次呼出弹系统
+    // 引导——从 Finder/LaunchServices 启动的 app 不会继承终端权限,
+    // 若不提示,用户只会看到"选中后没反应"(详见 input_cursor)。
+    if !crate::input_cursor::is_trusted() {
+        crate::input_cursor::request_trust_once();
+    }
     // 重置搜索框内容
     PANEL_ENTITY.with(|c| {
         if let Some(panel) = c.borrow().as_ref() {

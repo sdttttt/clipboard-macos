@@ -25,9 +25,17 @@ const KEY_V: u16 = 9;
 /// kCGHIDEventTap
 const HID_TAP: u32 = 0;
 
-/// 发送一次 Cmd+V(主线程调用;需辅助功能权限,未授权时静默失败)
+/// 发送一次 Cmd+V(主线程调用;需辅助功能权限)
+///
+/// 未授权时不静默失败:首次调用会弹系统授权引导,并在 stderr 留痕。
+/// 重新构建后 cdhash 变化会导致旧授权失效——这是最常见的"突然不能粘贴"原因。
 pub fn send_cmd_v() {
     if !crate::input_cursor::is_trusted() {
+        crate::input_cursor::request_trust_once();
+        eprintln!(
+            "[ClipStack] 无辅助功能权限,跳过自动粘贴(内容已写回剪贴板,可手动 Cmd+V);\
+             请在 系统设置 → 隐私与安全性 → 辅助功能 中允许 ClipStack"
+        );
         return;
     }
     unsafe {
