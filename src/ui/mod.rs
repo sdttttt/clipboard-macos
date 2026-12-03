@@ -10,6 +10,7 @@
 pub mod panel_ui;
 pub mod search_field;
 mod status_item;
+pub mod tip_window;
 pub mod window_ctl;
 
 pub use status_item::create_status_item;
@@ -178,6 +179,7 @@ pub fn refresh_panel(cx: &mut App, reset_selection: bool) {
         let panel = b.panel.clone();
         let _ = panel.update(cx, |ui, cx| {
             let n = items.len();
+            ui.dismiss_hover(); // 条目集合变化,悬停 index 语义失效
             ui.items = items;
             ui.selected = match (reset_selection, ui.selected) {
                 (true, _) => (n > 0).then_some(0),
