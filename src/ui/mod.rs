@@ -181,6 +181,7 @@ pub fn refresh_panel(cx: &mut App, reset_selection: bool) {
             let n = items.len();
             ui.dismiss_hover(); // 条目集合变化,悬停 index 语义失效
             ui.items = items;
+            ui.sync_thumbs(cx); // 补齐/清理图片缩略图缓存
             ui.selected = match (reset_selection, ui.selected) {
                 (true, _) => (n > 0).then_some(0),
                 (false, Some(i)) if i < n => Some(i),
