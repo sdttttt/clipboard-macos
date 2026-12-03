@@ -175,6 +175,8 @@ impl Render for PanelUi {
 ///  uniform_list 闭包要求无生命周期输出)
 fn row(meta: &ItemMeta, selected: bool) -> gpui::Div {
     div()
+        // 撑满列表宽:选中高亮必须整行覆盖(不能随内容收缩)
+        .w_full()
         .flex()
         .flex_col()
         .px_4()
@@ -182,14 +184,23 @@ fn row(meta: &ItemMeta, selected: bool) -> gpui::Div {
         .when(selected, |d| d.bg(rgba(0x0a84ff33)))
         .child(
             div()
+                .w_full()
                 .text_size(px(13.0))
                 .text_color(rgb(0xffffff))
+                // 单行截断:长文本不换行、末尾省略号,不撑破面板
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_ellipsis()
                 .child(SharedString::from(meta.preview.clone())),
         )
         .child(
             div()
+                .w_full()
                 .text_size(px(11.0))
                 .text_color(rgb(0x98989d))
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_ellipsis()
                 .child(sub_text(meta)),
         )
 }
