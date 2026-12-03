@@ -3,13 +3,16 @@
 //! 视图状态(items/selected)由 `ui::refresh_panel` 写入,render 只读。
 //! 长文本条目 hover / 键盘选中时,详情浮窗显示在主面板外侧(见 tip_window)。
 
+use std::collections::HashSet;
+use std::sync::Arc;
+
 use gpui::{
-    div, prelude::*, px, rgb, rgba, uniform_list, Context, Entity, InteractiveElement,
-    IntoElement, KeyDownEvent, Render, ScrollStrategy, SharedString, StatefulInteractiveElement,
-    Styled, UniformListScrollHandle, Window,
+    div, img, prelude::*, px, rgb, rgba, uniform_list, Context, Entity, ImageSource,
+    InteractiveElement, IntoElement, KeyDownEvent, ObjectFit, Render, RenderImage, ScrollStrategy,
+    SharedString, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window,
 };
 
-use crate::model::{rel_time, ItemMeta};
+use crate::model::{rel_time, ItemKind, ItemMeta};
 use super::search_field::{SearchField};
 use super::{tip_window, window_ctl, AppGlobals};
 
@@ -22,6 +25,8 @@ pub struct PanelUi {
     pub search: Entity<SearchField>,
     /// 鼠标悬停的行索引(长文本时浮窗已显示);None = 无
     hover: Option<usize>,
+    /// 图片条目缩略图(同步解码好的 BGRA RenderImage,按条目标 id 缓存)
+    thumbs: std::collections::HashMap<u64, Arc<RenderImage>>,
 }
 
 impl PanelUi {
@@ -40,6 +45,7 @@ impl PanelUi {
             scroll: Default::default(),
             search,
             hover: None,
+            thumbs: std::collections::HashMap::new(),
         }
     }
 
@@ -176,6 +182,55 @@ impl PanelUi {
         tip_window::hide();
     }
 
+    /// 为列表中的图片条目补齐缩略图缓存(refresh_panel 调用):
+    /// 只保留仍在列表中的 id;缺失的从 store 读 PNG/TIFF rep,同步解码、
+    /// 等比缩到 72px 内(RGBA→BGRA,即 gpui RenderImage 格式),避免大图
+    /// 常驻内存;同步解码每张几 ms,刷新时一次性代价可接受
+    pub fn sync_thumbs(&mut self, cx: &mut Context<Self>) {
+        let keep: HashSet<u64> = self
+            .items
+            .iter()
+            .filter(|m| m.kind == ItemKind::Image)
+            .map(|m| m.id)
+            .collect();
+        self.thumbs.retain(|id, _| keep.contains(id));
+        let missing: Vec<u64> = keep
+            .iter()
+            .copied()
+            .filter(|id| !self.thumbs.contains_key(id))
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let g = cx.global::<AppGlobals>();
+        for id in missing {
+            let Ok(Some(reps)) = g.store.contents_of(id) else {
+                continue;
+            };
+            let found = reps
+                .iter()
+                .find(|(u, _)| u == crate::model::UTI_PNG || u == crate::model::UTI_TIFF);
+            let Some((uti, data)) = found else { continue };
+            let format = if uti == crate::model::UTI_PNG {
+                image::ImageFormat::Png
+            } else {
+                image::ImageFormat::Tiff
+            };
+            let Ok(decoded) = image::load_from_memory_with_format(data, format) else {
+                eprintln!("[ClipStack] 缩略图解码失败: id={id}");
+                continue;
+            };
+            let mut rgba = decoded.thumbnail(72, 72).into_rgba8();
+            // RGBA → BGRA(RenderImage 期望的顺序)
+            for p in rgba.chunks_exact_mut(4) {
+                p.swap(0, 2);
+            }
+            let frame = image::Frame::new(rgba);
+            self.thumbs
+                .insert(id, Arc::new(RenderImage::new(vec![frame])));
+        }
+    }
+
     /// 键盘选中变化时同步浮窗:选中长条目则在面板外侧显示完整内容,
     /// 短条目/无选中则隐藏。浮窗垂直位置对齐选中行(按滚动顶部推算)
     fn sync_tip_for_selected(&mut self, cx: &mut Context<Self>) {
@@ -262,7 +317,7 @@ impl Render for PanelUi {
                             let selected = ui.selected.unwrap_or(usize::MAX) == i;
                             // 行需要 id 才能用 StatefulInteractiveElement::on_hover
                             let enter = entity.clone();
-                            let mut r = row(&ui.items[i], selected)
+                            let mut r = row(&ui.items[i], selected, ui.thumbs.get(&ui.items[i].id))
                                 .id(i)
                                 .on_mouse_move(move |ev, _window, cx| {
                                     enter.update(cx, |ui, cx| ui.set_hover(i, ev.position, cx));
@@ -303,7 +358,35 @@ fn est_text_width(s: &str) -> f32 {
 /// 单行:主行 preview(13pt)+ 副行「类型 · 时间 · 次数」(11pt)
 /// (返回具体 Div——edition 2024 下 impl Trait 会捕获引用生命周期,
 ///  uniform_list 闭包要求无生命周期输出)
-fn row(meta: &ItemMeta, selected: bool) -> gpui::Div {
+fn row(meta: &ItemMeta, selected: bool, thumb: Option<&Arc<RenderImage>>) -> gpui::Div {
+    // 图片条目有缩略图时:36×36 缩略图 + 右侧两行文本(行高与文本行一致)
+    if meta.kind == ItemKind::Image {
+        if let Some(thumb) = thumb {
+            return div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .px_4()
+                .py(px(4.0))
+                .when(selected, |d| d.bg(rgba(0x0a84ff33)))
+                .child(
+                    // 固定尺寸容器裁剪;img 填满容器
+                    div()
+                        .w(px(36.0))
+                        .h(px(36.0))
+                        .rounded_md()
+                        .overflow_hidden()
+                        .flex_shrink_0()
+                        .child(
+                            img(ImageSource::Render(thumb.clone()))
+                                .size_full()
+                                .object_fit(ObjectFit::Cover),
+                        ),
+                )
+                .child(text_column(meta).ml_3());
+        }
+    }
     div()
         // 撑满列表宽:选中高亮必须整行覆盖(不能随内容收缩)
         .w_full()
@@ -312,6 +395,16 @@ fn row(meta: &ItemMeta, selected: bool) -> gpui::Div {
         .px_4()
         .py_2()
         .when(selected, |d| d.bg(rgba(0x0a84ff33)))
+        .child(text_column(meta))
+}
+
+/// 两行文本列:主行 preview(13pt)+ 副行「类型 · 时间 · 次数」(11pt)
+fn text_column(meta: &ItemMeta) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .overflow_hidden()
         .child(
             div()
                 .w_full()
