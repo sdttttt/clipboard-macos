@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-ClipStack — macOS 剪贴板历史工具,**gpui 混合架构**:AppKit(经 objc2)保留捕获/存储/写回/状态栏图标/Carbon 热键,面板 UI 用 gpui 0.2.2(PopUp 毛玻璃窗口 + uniform_list 虚拟化列表 + 带 IME 的搜索框)。菜单栏常驻(LSUIElement 语义),Option+V 呼出面板搜索历史并写回剪贴板。bundle id `dev.kms.clipstack`。
+ClipStack — macOS 剪贴板历史工具,**gpui 混合架构**:AppKit(经 objc2)保留捕获/存储/写回/状态栏图标,面板 UI 用 gpui 0.2.2(PopUp 毛玻璃窗口 + uniform_list 虚拟化列表 + 带 IME 的搜索框)。**全局热键 Option+V 由独立 Swift helper 进程承担**(Rust 进程内 Carbon handler 不派发,详见「热键 helper」)。菜单栏常驻(LSUIElement 语义),Option+V 呼出面板搜索历史并写回剪贴板。bundle id `dev.kms.clipstack`。
 
 ## 常用命令
 
@@ -33,7 +33,8 @@ echo "content" | pbcopy
 
 ### 分层
 
-- **AppKit 保留**:`clipboard.rs`(NSPasteboard 轮询/读取/write_back)、`store.rs`(redb)、`model.rs`、`hotkey.rs`(Carbon RegisterEventHotKey)、状态栏(NSStatusBar + NSStatusItem,target/action)
+- **AppKit 保留**:`clipboard.rs`(NSPasteboard 轮询/读取/write_back)、`store.rs`(redb)、`model.rs`、`hotkey.rs`(主进程侧:spawn helper + Unix socket 监听)、状态栏(NSStatusBar + NSStatusItem,target/action)
+- **Swift helper**(`helper/hotkey.swift` → bundle 内 `ClipStackHotkey`):唯一注册 Carbon 热键的进程;触发时向 `/tmp/dev.kms.clipstack.hotkey.sock` 写一个字节
 - **gpui 承担**:`panel_ui.rs`(面板视图 Entity)、`search_field.rs`(单行搜索框,input.rs 裁剪,**含完整 EntityInputHandler/IME**)、`window_ctl.rs`(经 NSApp.windows 找 GPUIPanel 指针做显隐/锚定/材质/高度)
 - **状态桥**(`ui/mod.rs`):`AppGlobals`(gpui Global,权威数据 store+reader)+ `Entity<PanelUi>`(视图快照 items/selected)。**`refresh_panel` 是唯一把 store 状态推给视图的入口**
 
@@ -55,7 +56,7 @@ gpui async 轮询(0.5s,foreground executor = 主线程)
   → poll_capture_in: reader.poll() → store.insert_or_bump() → refresh_panel
 refresh_panel: 读搜索词(Entity)→ 过滤 store.all() → panel.update{items,selected} + cx.notify
 搜索输入: SearchField set_content → cx.notify → observe(defer) → refresh_panel
-热键/状态栏: Carbon handler / target-action → on_toggle_hotkey → show_panel_in / hide
+热键/状态栏: Swift helper → socket → gpui 轮询 try_recv / status target-action → on_toggle_hotkey → show_panel_in / hide
 面板键盘: PanelUi on_key_down → move/paste/delete(写操作后 cx.defer 刷新)
 ```
 
@@ -70,13 +71,20 @@ refresh_panel: 读搜索词(Entity)→ 过滤 store.all() → panel.update{items
 - `NSStatusBar` 不持有 status item,`NSStatusItem` 存 `ui::STATUS_ITEM`(thread_local)保活;NSButton 的 target 是 unsafe unretained,controller `mem::forget`。
 - edition 2024:`unsafe fn` 内部的 unsafe 操作仍需显式 `unsafe {}` 块(unsafe_op_in_unsafe_fn)。
 
-## Carbon 热键
+## 热键 helper(Swift,唯一注册 Carbon 热键的地方)
 
-`RegisterEventHotKey` **`out_ref` 必须是有效指针**(传 NULL 返回 -50);options 用 0(不独占);handler 经 `InstallEventHandler(GetApplicationEventTarget())` 装在注册之前。重复注册同一组合键返回 -9878(属预期)。
+**Rust 二进制里 `RegisterEventHotKey` 返回 0 但 handler 永不派发**——objc2 原生 NSApplication、gpui 均如此;等价的 Swift 进程稳定触发(2026-12-02 紧邻 A/B 对照实证)。因此热键由 `helper/hotkey.swift`(约 90 行,`app.run()` 泵 Carbon 事件)承担:
+
+- helper 注册 Option+V,触发时连 Unix socket 写一个字节,然后主进程 gpui 轮询 `try_recv` → toggle 面板
+- helper 查找顺序:`CLIPSTACK_HOTKEY_HELPER` 环境变量 → 主二进制同目录 `ClipStackHotkey`(bundle)/ `clipstack-hotkey`(dev);bundle.sh 会把编译产物同时拷到 `target/{debug,release}/`
+- 重复注册返回 -9878 = 已有旧 helper 在跑:新 helper 直接退出,旧 helper 服务同一 socket 路径,功能自愈
+- 主进程**不要**自己注册 Carbon 热键;helper 进程绝不访问 NSPasteboard / 初始化 gpui
+- `RegisterEventHotKey` 的 `out_ref` 必须是有效指针(传 NULL 返回 -50);handler 经 `InstallEventHandler(GetApplicationEventTarget())` 装在注册之前
 
 ## 构建
 
 - gpui 的 build.rs 需要 Metal Toolchain:`.cargo/config.toml` 已设 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`(完整 Xcode 26+ 需一次性 `xcodebuild -downloadComponent MetalToolchain`,约 30–60 分钟)。
+- `bundle.sh` 除 cargo release 外还调 `swiftc -O` 编译 `helper/hotkey.swift` → `build/ClipStackHotkey`,拷入 `.app/Contents/MacOS/` 与 `target/{debug,release}/`;签名用 `codesign --deep`(helper 一并签)。
 - release profile:lto=thin + strip。**release 与 dev 的异步时序不同——修复重入类 bug 后必须双跑验证**(dev 不 panic ≠ release 不 panic,AUTOSHOW 三连是标准回归)。
 
 ## 未实施(后续里程碑)
