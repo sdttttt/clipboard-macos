@@ -1,7 +1,7 @@
 //! GPUI 面板视图:搜索框 + uniform_list 虚拟化列表
 //!
 //! 视图状态(items/selected)由 `ui::refresh_panel` 写入,render 只读。
-//! 长文本条目 hover 时弹出完整内容浮层(absolute 覆盖层,不占布局)。
+//! 长文本条目 hover / 键盘选中时,详情浮窗显示在主面板外侧(见 tip_window)。
 
 use gpui::{
     div, prelude::*, px, rgb, rgba, uniform_list, Context, Entity, InteractiveElement,
@@ -13,12 +13,6 @@ use crate::model::{rel_time, ItemMeta};
 use super::search_field::{SearchField};
 use super::{tip_window, window_ctl, AppGlobals};
 
-/// 悬停浮层状态:行索引 + 进入行时的鼠标窗口坐标(浮窗定位基准)
-struct HoverTip {
-    index: usize,
-    pos: gpui::Point<gpui::Pixels>,
-}
-
 pub struct PanelUi {
     /// 过滤后的条目快照(新 → 旧;refresh_panel 写入)
     pub items: Vec<ItemMeta>,
@@ -26,8 +20,8 @@ pub struct PanelUi {
     /// 列表滚动句柄(键盘导航 scroll_to_item 跟随,G3)
     pub scroll: UniformListScrollHandle,
     pub search: Entity<SearchField>,
-    /// 长文本 hover 浮层;None = 不显示
-    hover: Option<HoverTip>,
+    /// 鼠标悬停的行索引(长文本时浮窗已显示);None = 无
+    hover: Option<usize>,
 }
 
 impl PanelUi {
@@ -127,7 +121,7 @@ impl PanelUi {
     /// 鼠标进入某行:长文本时在进入点旁弹完整内容浮层。
     /// 行内移动直接返回(浮层位置保持进入点,避免高频重渲)。
     fn set_hover(&mut self, i: usize, pos: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
-        if self.hover.as_ref().map(|h| h.index) == Some(i) {
+        if self.hover == Some(i) {
             return;
         }
         let Some(meta) = self.items.get(i).cloned() else {
@@ -151,7 +145,7 @@ impl PanelUi {
             }
             return;
         }
-        self.hover = Some(HoverTip { index: i, pos });
+        self.hover = Some(i);
         // 完整内容显示在主面板外侧的独立 AppKit 浮窗(左侧优先)
         if let Some(pf) = window_ctl::panel_frame() {
             tip_window::show_beside_panel(
@@ -166,7 +160,7 @@ impl PanelUi {
     /// 鼠标离开某行:指针若已落在浮窗上(正在阅读)则保留,由浮窗自己的
     /// mouseExited 兜底隐藏;否则立即隐藏
     fn clear_hover(&mut self, i: usize, cx: &mut Context<Self>) {
-        if self.hover.as_ref().map(|h| h.index) != Some(i) {
+        if self.hover != Some(i) {
             return;
         }
         self.hover = None;
