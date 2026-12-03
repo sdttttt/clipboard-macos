@@ -63,12 +63,18 @@ pub fn panel_visible() -> bool {
     find_gpui_panel().map(|p| p.isVisible()).unwrap_or(false)
 }
 
-/// 隐藏面板
+/// 隐藏面板(顺带隐藏悬停浮窗)
 pub fn hide() {
+    super::tip_window::hide();
     let Some(p) = find_gpui_panel() else { return };
     unsafe {
         let _: () = msg_send![&p, orderOut: std::ptr::null::<objc2::runtime::AnyObject>()];
     }
+}
+
+/// 面板窗口的屏幕 frame(AppKit 左下原点;浮窗定位用)
+pub fn panel_frame() -> Option<NSRect> {
+    find_gpui_panel().map(|p| p.frame())
 }
 
 /// 显示面板:重新锚定状态栏按钮下方并前置
