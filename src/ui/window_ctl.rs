@@ -77,18 +77,48 @@ pub fn panel_frame() -> Option<NSRect> {
     find_gpui_panel().map(|p| p.frame())
 }
 
-/// 显示面板:重新锚定状态栏按钮下方并前置
+/// 显示面板:优先锚定输入光标附近(AX 辅助功能),取不到回退状态栏按钮下方
 pub fn show() {
     let Some(p) = find_gpui_panel() else { return };
-    if let Some(bf) = status_button_frame() {
-        let (w, h) = (PANEL_WIDTH, PANEL_HEIGHT);
-        let x = bf.origin.x + bf.size.width / 2.0 - w / 2.0;
-        let y = bf.origin.y - h - 8.0;
-        p.setFrame_display(NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)), true);
+    if let Some(frame) = anchored_frame(&p) {
+        p.setFrame_display(frame, true);
     }
     unsafe {
         let _: () = msg_send![&p, makeKeyAndOrderFront: std::ptr::null::<objc2::runtime::AnyObject>()];
     }
+}
+
+/// 面板定位 frame:光标优先,状态栏兜底
+fn anchored_frame(p: &NSPanel) -> Option<NSRect> {
+    if let Some((cx, cy)) = crate::input_cursor::caret_screen_point() {
+        if let Some(frame) = frame_near_caret(p, cx, cy) {
+            return Some(frame);
+        }
+    }
+    let bf = status_button_frame()?;
+    let (w, h) = (PANEL_WIDTH, PANEL_HEIGHT);
+    let x = bf.origin.x + bf.size.width / 2.0 - w / 2.0;
+    let y = bf.origin.y - h - 8.0;
+    Some(NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)))
+}
+
+/// 以插入点(CG 全局坐标,主屏左上原点,y 向下)为基准定位面板:
+/// 水平居中对齐光标,顶部在光标下方 12px,clamp 到主屏内
+fn frame_near_caret(p: &NSPanel, cg_x: f64, cg_y: f64) -> Option<NSRect> {
+    let mtm = MainThreadMarker::new()?;
+    let screen = objc2_app_kit::NSScreen::screens(mtm).firstObject()?.frame();
+    // 用当前实际尺寸(高度随行数自适应后的值)
+    let cur = p.frame().size;
+    let w = if cur.width > 0.0 { cur.width } else { PANEL_WIDTH };
+    let h = if cur.height > 0.0 { cur.height } else { PANEL_HEIGHT };
+    let x = (cg_x - w / 2.0).clamp(
+        screen.origin.x + 8.0,
+        (screen.origin.x + screen.size.width - w - 8.0).max(screen.origin.x + 8.0),
+    );
+    // 视觉 top(主屏顶为 0)
+    let top = (cg_y + 12.0).clamp(8.0, (screen.size.height - h - 8.0).max(8.0));
+    let y = screen.origin.y + screen.size.height - top - h; // 转 AppKit 左下原点
+    Some(NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)))
 }
 
 /// toggle 面板显隐(目前 hotkey 路径在 mod.rs 组合 panel_visible+show/hide;

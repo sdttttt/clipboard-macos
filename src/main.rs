@@ -13,6 +13,7 @@
 
 mod clipboard;
 mod hotkey;
+mod input_cursor;
 mod model;
 mod store;
 mod ui;

@@ -58,7 +58,14 @@ refresh_panel: 读搜索词(Entity)→ 过滤 store.all() → panel.update{items
 搜索输入: SearchField set_content → cx.notify → observe(defer) → refresh_panel
 热键/状态栏: Swift helper → socket → gpui 轮询 try_recv / status target-action → on_toggle_hotkey → show_panel_in / hide
 面板键盘: PanelUi on_key_down → move/paste/delete(写操作后 cx.defer 刷新)
+面板定位: window_ctl::show → input_cursor::caret_screen_point(AXUIElement,需辅助功能权限)
+          光标附近 <-> 状态栏图标下方(兜底)
+条目详情: 悬停/键盘选中的长条目 → tip_window(NSPanel,显示在面板外侧左侧)
 ```
+
+### 面板定位与辅助功能权限
+
+`src/input_cursor.rs` 用 AXUIElement(ApplicationServices)取焦点控件插入点:系统范围 → `AXFocusedUIElement` → `AXSelectedTextRange` → `AXBoundsForRange`(AXValue<CGRect>,CG 全局坐标/主屏左上)。需要用户在 **系统设置 → 隐私与安全性 → 辅助功能** 手动授权;未授权/取不到时 `caret_screen_point()` 返回 None,面板回退状态栏锚定。ad-hoc 重建后授权可能失效需重勾。`AXUIElementSetMessagingTimeout(0.5s)` 防止目标 app 卡死拖慢呼出。
 
 ### 关键约束:gpui 主线程 + redb 写入
 
