@@ -70,6 +70,11 @@ unsafe extern "C" {
     fn CFRelease(cf: CFTypeRef);
 }
 
+/// 是否已获「辅助功能」权限(光标查询与模拟 Cmd+V 共用)
+pub fn is_trusted() -> bool {
+    unsafe { AXIsProcessTrusted() != 0 }
+}
+
 /// 当前焦点文本控件插入点的屏幕坐标(CG 全局坐标:主屏左上原点,y 向下)。
 /// 需要辅助功能权限;任何一步失败返回 None。
 pub fn caret_screen_point() -> Option<(f64, f64)> {

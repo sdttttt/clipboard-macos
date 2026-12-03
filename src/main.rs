@@ -15,6 +15,7 @@ mod clipboard;
 mod hotkey;
 mod input_cursor;
 mod model;
+mod paste;
 mod store;
 mod ui;
 

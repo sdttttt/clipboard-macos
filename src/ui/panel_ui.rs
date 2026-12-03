@@ -96,6 +96,15 @@ impl PanelUi {
             Ok(Some(reps)) => {
                 crate::clipboard::write_back(&reps);
                 window_ctl::hide();
+                // 隐藏面板后延迟模拟 Cmd+V:内容直接输入到原前台 app 的
+                // 插入点(需辅助功能权限;未授权时静默退化为仅剪贴板)
+                cx.spawn(async move |_this, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(100))
+                        .await;
+                    crate::paste::send_cmd_v();
+                })
+                .detach();
             }
             Ok(None) => eprintln!("[ClipStack] 条目 #{} 数据缺失", meta.id),
             Err(e) => eprintln!("[ClipStack] 读条目失败: {e}"),
