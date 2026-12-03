@@ -7,7 +7,7 @@
 use std::ffi::c_void;
 
 use objc2::rc::Retained;
-use objc2_foundation::NSString;
+use objc2_foundation::{NSDictionary, NSNumber, NSString};
 
 type CFTypeRef = *const c_void;
 type AXUIElementRef = *mut c_void;
@@ -49,6 +49,8 @@ struct CGRect {
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXIsProcessTrusted() -> u8;
+    /// 带选项版:prompt=true 且未授权时弹系统授权引导
+    fn AXIsProcessTrustedWithOptions(options: CFTypeRef) -> u8;
     fn AXUIElementCreateSystemWide() -> AXUIElementRef;
     fn AXUIElementCopyAttributeValue(
         element: AXUIElementRef,
@@ -73,6 +75,33 @@ unsafe extern "C" {
 /// 是否已获「辅助功能」权限(光标查询与模拟 Cmd+V 共用)
 pub fn is_trusted() -> bool {
     unsafe { AXIsProcessTrusted() != 0 }
+}
+
+/// 未授权时弹出系统授权引导(把本 app 加入「隐私与安全性 → 辅助功能」),
+/// 返回调用时刻的授权状态。每进程只弹一次,避免反复骚扰。
+///
+/// 背景:ad-hoc 签名每次重新构建 cdhash 都会变,TCC 会把这当成新 app——
+/// 旧授权静默失效。以前这里只做检查(无提示),用户只会看到"选中后没反应"。
+pub fn request_trust_once() -> bool {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static ASKED: AtomicBool = AtomicBool::new(false);
+
+    unsafe {
+        if AXIsProcessTrusted() != 0 {
+            return true;
+        }
+        if ASKED.swap(true, Ordering::Relaxed) {
+            return false;
+        }
+        let key = NSString::from_str("AXTrustedCheckOptionPrompt");
+        let val = NSNumber::numberWithBool(true);
+        let dict = NSDictionary::<NSString, NSNumber>::from_slices(&[&*key], &[&*val]);
+        let trusted = AXIsProcessTrustedWithOptions(Retained::as_ptr(&dict) as CFTypeRef) != 0;
+        eprintln!(
+            "[ClipStack] 辅助功能未授权:已弹出系统授权引导(当前 trusted={trusted})"
+        );
+        trusted
+    }
 }
 
 /// 当前焦点文本控件插入点的屏幕坐标(CG 全局坐标:主屏左上原点,y 向下)。

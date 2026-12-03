@@ -201,6 +201,14 @@ fn main() {
             .detach();
         }
 
+        eprintln!(
+            "[ClipStack] 辅助功能权限: {}",
+            if input_cursor::is_trusted() {
+                "已授权(光标定位/自动粘贴可用)"
+            } else {
+                "未授权(光标定位回退状态栏;选中后仅写回剪贴板)"
+            }
+        );
         eprintln!("[ClipStack] 启动完成:Option+V 呼出面板,Cmd+Q 退出");
     });
 }
