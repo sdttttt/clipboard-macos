@@ -5,9 +5,9 @@
 //! 任何 AppKit 调用提前于 gpui 初始化,会先创建原生 NSApplication,导致
 //! gpui 的 GPUIApplication ivar 挂载失败而 panic。
 //!
-//! **热键在 helper 子进程**(`--hotkey-helper`):gpui 进程内访问过
-//! NSPasteboard 后 Carbon 热键 handler 永久不再派发(2026-12-02 实证,
-//! 纯 AppKit 正常),故主进程只监听 helper 发来的 Unix socket 通知。
+//! **热键在 Swift helper 子进程**(`helper/hotkey.swift` → `ClipStackHotkey`):
+//! Rust 二进制里 Carbon 热键 handler 不派发(2026-12-02 实证,Swift 正常),
+//! 故主进程只 spawn helper 并监听其 Unix socket 通知。
 //!
 //! 单实例:redb 文件锁保证主进程唯一(Store::open 失败即退出)。
 
@@ -41,12 +41,6 @@ fn db_path() -> PathBuf {
 }
 
 fn main() {
-    // ---- helper 模式:只注册热键 + 泵事件,绝不初始化 gpui / 碰剪贴板 ----
-    if std::env::args().any(|a| a == "--hotkey-helper") {
-        hotkey::run_helper();
-        return;
-    }
-
     let dump = std::env::var_os("CLIPSTACK_DUMP").is_some();
     let autoshow = std::env::var_os("CLIPSTACK_AUTOSHOW").is_some();
 

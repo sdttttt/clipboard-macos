@@ -19,7 +19,7 @@ use std::cell::RefCell;
 use gpui::{App, AsyncApp, Entity, Focusable, Global};
 use objc2::rc::Retained;
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSEvent, NSEventMask, NSStatusItem};
+use objc2_app_kit::NSStatusItem;
 
 use crate::clipboard::Clipboard;
 use crate::model::ItemMeta;
@@ -230,7 +230,7 @@ pub fn install_app_switch_watcher() -> Retained<objc2::runtime::AnyObject> {
                 None,
                 &block,
             );
-        Retained::cast::<objc2::runtime::AnyObject>(token)
+        Retained::cast_unchecked::<objc2::runtime::AnyObject>(token)
     }
 }
 
