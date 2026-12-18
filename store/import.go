@@ -13,7 +13,7 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
-// dumpJSON 旧版(Rust/redb)CLIPSTACK_EXPORT 的导出格式。
+// dumpJSON 外部迁移导出格式(ClipStack 导出 JSON)。
 type dumpJSON struct {
 	Version int `json:"version"`
 	Items   []struct {
@@ -28,7 +28,7 @@ type dumpJSON struct {
 	} `json:"items"`
 }
 
-// ImportJSON 导入旧版导出文件,返回导入条数。
+// ImportJSON 导入外部导出文件,返回导入条数。
 // hash 统一重算为新算法(内容级去重与新增捕获一致);时间戳/计数/置顶保留。
 // 库非空时跳过(只在首启迁移)。
 func (s *Store) ImportJSON(path string) (int, error) {
@@ -54,7 +54,7 @@ func (s *Store) ImportJSON(path string) (int, error) {
 			if err != nil {
 				continue
 			}
-			// 旧版图片常是 TIFF;新写回只支持 PNG,导入时转换
+			// 源图片常是 TIFF;写回只支持 PNG,导入时转换
 			if r[0] == "public.tiff" {
 				if converted, ok := tiffToPNG(data); ok {
 					r[0] = "public.png"

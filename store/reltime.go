@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// RelTime 相对时间文案("刚刚"/"3 分钟前"/…;超一周显示 MM-DD)。平移自旧版 rel_time。
+// RelTime 相对时间文案("刚刚"/"3 分钟前"/…;超一周显示 MM-DD)。
 func RelTime(epochMs int64) string {
 	diffS := time.Since(time.UnixMilli(epochMs)).Seconds()
 	switch {

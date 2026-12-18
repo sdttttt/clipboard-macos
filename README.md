@@ -1,6 +1,6 @@
 # ClipStack
 
-macOS 剪贴板历史工具。原生 UI(GPU 绘制)、单二进制 + 小型 Swift helper,基于 [egoist/mygo](https://github.com/egoist/mygo)(Go 桌面框架)实现。前身是 Rust/gpui 混合架构,2026-12 用 mygo 完全重写(旧版只在 git 历史)。
+macOS 剪贴板历史工具。原生 UI(GPU 绘制)、单二进制 + 小型 Swift helper,基于 [egoist/mygo](https://github.com/egoist/mygo)(Go 桌面框架)实现。
 
 **Option+V 呼出毛玻璃面板 → 搜索历史 → 回车写回剪贴板并自动粘贴。**
 
@@ -53,7 +53,7 @@ main.go              app 生命周期、全局热键、托盘、调试钩子
 capture.go           Clipboard.OnChanged → 读格式 → 构造条目 → 入库
 panel.go             面板 + 详情预览窗(SearchField、虚拟化 List、缩略图、键盘、写回)
 trayicon.go          程序生成托盘图标 + 托盘菜单
-store/               bbolt 持久层(去重 bump、置顶、淘汰、旧版导入)
+store/               bbolt 持久层(去重 bump、置顶、淘汰、导入)
 helper/ax.swift      Swift 辅助进程:AX 光标定位、模拟 Cmd+V、权限引导
 helper/client.go     Go 侧 socket 客户端 + spawn
 scripts/bundle.sh    组装 .app(go build + swiftc + codesign)
@@ -62,14 +62,3 @@ scripts/bundle.sh    组装 .app(go build + swiftc + codesign)
 UI 状态全部用 signal,视图函数只跑一次;任意 goroutine 可调框架 API(自动转发主线程)。需要系统级 C API 的两件事(AX 定位、CGEvent 粘贴)隔离在 Swift helper,经 Unix socket JSON 行协议调用。
 
 CI(GitHub Actions):push/PR 自动 `go test` + `go vet` + bundle 并上传产物;打 `v*` tag 自动创建 Release 附 macOS arm64 zip。
-
-## 从旧版迁移数据
-
-旧版(Rust/redb)历史已于重写时迁入 `history.bolt`。如需从旧库重新迁移,导出工具在 git 历史(`git show 3d67c1b:tools/redb-export/src/main.rs`),导出 JSON 后以 `CLIPSTACK_IMPORT=path.json` 启动即可(仅当 bolt 库为空时导入,时间戳/置顶/计数保留)。
-
-## Roadmap
-
-- [ ] 热键可配置(`ui.shortcut-recorder`)
-- [ ] pinned 置顶交互 UI(存储层已支持)
-- [ ] FTS 全文搜索(官方 sqlite 插件替换 bbolt,接口已隔离在 `store/`)
-- [ ] `Cmd+↑↓` 列表首尾跳转、开机启动

@@ -14,7 +14,7 @@ import (
 
 func timeNowMs() int64 { return time.Now().UnixMilli() }
 
-// nspasteboard.org 惯例:密码/临时内容不入库(旧版 UTI_CONCEALED / UTI_TRANSIENT)
+// nspasteboard.org 惯例:密码/临时内容不入库
 var skipTypes = []string{
 	"org.nspasteboard.ConcealedType",
 	"org.nspasteboard.TransientType",
@@ -66,7 +66,7 @@ func (a *app) onChanged() {
 }
 
 // readEntry 按优先级读剪贴板内容构造条目;无法识别返回 (nil, nil)。
-// 优先级对齐旧版:文本 > HTML > 图片 > 文件列表。过大内容回传 ErrTooLarge。
+// 读取优先级:文本 > HTML > 图片 > 文件列表。过大内容回传 ErrTooLarge。
 func readEntry() (*store.Entry, error) {
 	mk := func(kind store.Kind, reps []store.Rep) (*store.Entry, error) {
 		if err := store.CheckSize(reps); err != nil {
