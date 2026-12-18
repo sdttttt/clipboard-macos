@@ -1,32 +1,28 @@
 #!/bin/bash
-# 构建 ClipStack.app:release 编译 + Swift 热键 helper + 组装 bundle + ad-hoc 签名
+# 组装 ClipStack.app:go build release + Swift helper + Info.plist + ad-hoc 签名
+# 用法: ./scripts/bundle.sh [--e2e]   (--e2e 带 automation 插件,仅调试)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-APP_NAME="ClipStack"
-BIN="clipstack"
-APP="build/${APP_NAME}.app"
-HELPER="ClipStackHotkey"
+TAGS=""
+[[ "${1:-}" == "--e2e" ]] && TAGS="-tags e2e"
 
-# 与 .cargo/config.toml 保持一致,gpui build.rs 与 swiftc 都需要完整 Xcode
-export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+echo "==> go build release"
+go build ${TAGS} -trimpath -ldflags "-s -w" -o build/clipstack .
 
-cargo build --release
+echo "==> swiftc helper"
+xcrun swiftc -O -o build/ClipStackHelper helper/ax.swift
 
-# 热键 helper(Swift;Rust 进程中 Carbon handler 不派发,详见 helper/hotkey.swift)
-swiftc -O -o "build/$HELPER" helper/hotkey.swift
-
+APP=build/ClipStack.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp target/release/"$BIN" "$APP/Contents/MacOS/$BIN"
-cp "build/$HELPER" "$APP/Contents/MacOS/$HELPER"
-cp Info.plist "$APP/Contents/Info.plist"
+cp Info.plist "$APP/Contents/"
+cp build/clipstack "$APP/Contents/MacOS/clipstack"
+cp build/ClipStackHelper "$APP/Contents/MacOS/ClipStackHelper"
+# dev 调试:helper 也放 target 同级目录,便于脱离 bundle 运行
+cp build/ClipStackHelper build/clipstack-helper-standalone 2>/dev/null || true
 
-# dev 运行(target/{debug,release}/clipstack)时同目录也能找到 helper
-mkdir -p target/debug target/release
-cp "build/$HELPER" target/release/"$HELPER"
-cp "build/$HELPER" target/debug/"$HELPER"
+echo "==> codesign (ad-hoc)"
+codesign --force --deep --sign - "$APP"
 
-codesign --force --deep --sign - "$APP" 2>/dev/null || echo "warning: ad-hoc 签名失败"
-
-echo "✅ $APP"
+echo "==> 完成: $APP"
