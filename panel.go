@@ -14,22 +14,40 @@ import (
 	"dev.kms.clipstack/store"
 )
 
+// 面板尺寸(与 SetupWindow 的 Width/Height 保持一致)
+const (
+	panelW, panelH = 560, 480
+	tipW, tipH     = 420, 400  // 详情预览窗
+	thumbSide      = 40        // 行内缩略图显示边长(DIP)
+	thumbDecode    = 96        // 行内缩略图解码上限(2x 显示尺寸,Retina)
+	tipImageMax    = 800       // 预览窗大图解码上限
+	tipTextMax     = 20 * 1024 // 预览窗文本渲染上限(字节)
+	longTextTip    = 80        // 文本超过此长度弹出预览窗(rune)
+)
+
 // Panel 剪贴板历史面板:毛玻璃 PopUp,Option+V 呼出,失焦隐藏。
 // 状态全在 signal 里;store 是权威数据,视图是其快照。
 type Panel struct {
-	win   *mygo.Window
-	st    *store.Store
-	query *ui.Signal[string]
-	all   *ui.Signal[[]store.Entry] // 排序后的全量条目
-	sel   *ui.Signal[string]        // 选中条目的 hash(List 的 key)
+	win       *mygo.Window
+	tip       *mygo.Window // 详情预览窗(面板左侧,不抢键盘)
+	st        *store.Store
+	query     *ui.Signal[string]
+	all       *ui.Signal[[]store.Entry] // 排序后的全量条目
+	sel       *ui.Signal[string]        // 选中条目的 hash(List 的 key)
+	tipOn     *ui.Signal[string]        // 预览窗正在展示的 hash("" = 隐藏)
+	thumbs    map[string]*ui.Bitmap     // 行内缩略图缓存(主线程访问)
+	tipThumbs map[string]*ui.Bitmap     // 预览窗大图缓存(更高分辨率)
 }
 
 func NewPanel(st *store.Store) *Panel {
 	return &Panel{
-		st:    st,
-		query: ui.NewSignal(""),
-		all:   ui.NewSignalFunc[[]store.Entry](nil, sameEntries),
-		sel:   ui.NewSignal(""),
+		st:        st,
+		query:     ui.NewSignal(""),
+		all:       ui.NewSignalFunc[[]store.Entry](nil, sameEntries),
+		sel:       ui.NewSignal(""),
+		tipOn:     ui.NewSignal(""),
+		thumbs:    map[string]*ui.Bitmap{},
+		tipThumbs: map[string]*ui.Bitmap{},
 	}
 }
 
@@ -47,15 +65,35 @@ func (p *Panel) SetupWindow() {
 		CornerRadius: 12,
 		Content:      ui.View(p.view),
 	})
-	// 失焦自动隐藏(旧版 hide_on_blur)
-	p.win.OnBlur(p.win.Hide)
+	// 失焦自动隐藏(旧版 hide_on_blur),预览窗同步隐藏
+	p.win.OnBlur(func() { p.win.Hide(); p.hideTip() })
+
+	// 详情预览窗:面板左侧,悬浮不抢键盘(DisableFocus)
+	p.tip = mygo.NewWindow(mygo.WindowOptions{
+		Title:        "ClipStack 预览",
+		Width:        tipW,
+		Height:       tipH,
+		Hidden:       true,
+		Panel:        true,
+		DisableFocus: true, // 永不取键盘,纯展示
+		Frameless:    true,
+		AlwaysOnTop:  true,
+		Vibrancy:     mygo.VibrancyPopover,
+		CornerRadius: 10,
+		Content:      ui.View(p.tipView),
+	})
 
 	// 拉起 Swift helper(AX 光标定位 + 模拟 Cmd+V;找不到时功能退化,不阻塞)
 	go helper.EnsureRunning()
 }
 
-// 面板尺寸(与 SetupWindow 的 Width/Height 保持一致)
-const panelW, panelH = 560, 480
+// hideTip 隐藏详情预览窗。
+func (p *Panel) hideTip() {
+	if p.tip != nil {
+		p.tip.Hide()
+		p.tipOn.Set("")
+	}
+}
 
 // anchorNear 把面板锚定到屏幕坐标 (x, y) 附近,clamp 到该屏幕工作区。
 func (p *Panel) anchorNear(x, y float64) {
@@ -148,15 +186,19 @@ func (p *Panel) view() {
 		func() []store.Entry { return p.filtered() },
 		func(items, _ []store.Entry) {
 			h := p.sel.Peek()
+			found := false
 			for i := range items {
 				if items[i].Hash == h {
-					return
+					found = true
+					break
 				}
 			}
-			if len(items) > 0 {
-				p.sel.Set(items[0].Hash)
-			} else {
-				p.sel.Set("")
+			if !found {
+				if len(items) > 0 {
+					p.sel.Set(items[0].Hash)
+				} else {
+					p.sel.Set("")
+				}
 			}
 		},
 		func(a, b []store.Entry) bool {
@@ -170,6 +212,12 @@ func (p *Panel) view() {
 			}
 			return true
 		},
+	)
+
+	// 选中变化 → 同步详情预览窗(图片/长文本时在面板旁展示完整内容)
+	ui.Watch(
+		func() string { return p.sel.Get() },
+		func(h, _ string) { p.updateTip(h) },
 	)
 
 	ui.Column().Style(s.Of(
@@ -191,8 +239,7 @@ func (p *Panel) view() {
 
 var digitKeys = [9]ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.Key8, ui.Key9}
 
-// row 列表行:kind 徽标 + 预览(单行截断)+ 相对时间。
-// 选中背景以函数值交给 Background,行选中态变化时元素自动跟随。
+// row 列表行:[缩略图(图片)] kind 徽标 + 预览(单行截断)+ 相对时间。
 func (p *Panel) row(e store.Entry, r ui.ListRow) {
 	ui.Row().Style(s.Of(
 		s.Width(s.Fill),
@@ -207,6 +254,16 @@ func (p *Panel) row(e store.Entry, r ui.ListRow) {
 			return s.Transparent
 		}),
 	)).Children(func() {
+		// 图片条目:行内缩略图(解码结果缓存,虚拟化下仅视口内解码)
+		if e.Kind == store.KindImage {
+			if b := p.thumbnail(e); b != nil {
+				ui.Image(b).
+					Style(s.Of(
+						s.Width(thumbSide), s.Height(thumbSide),
+						s.Radius(6), s.NoShrink(true),
+					))
+			}
+		}
 		ui.Text(e.Kind.Label()).
 			Style(s.Of(
 				s.FontSize(10), s.TextColor(s.Palette.TextMuted),
@@ -225,6 +282,153 @@ func (p *Panel) row(e store.Entry, r ui.ListRow) {
 				s.FontSize(11), s.TextColor(s.Palette.TextMuted),
 				s.NoShrink(true),
 			))
+	})
+}
+
+// pngOf 取条目的 PNG 表示。
+func pngOf(e store.Entry) []byte {
+	for _, r := range e.Reps {
+		if r.Format == "public.png" || r.Format == "image/png" {
+			return r.Data
+		}
+	}
+	return nil
+}
+
+// bitmapFor 解码并缓存(maxSide 区分行内缩略图与预览大图;失败记 nil 不重试)。
+func (p *Panel) bitmapFor(e store.Entry, maxSide int) *ui.Bitmap {
+	cache := p.thumbs
+	if maxSide > thumbDecode {
+		cache = p.tipThumbs
+	}
+	if b, ok := cache[e.Hash]; ok {
+		return b
+	}
+	png := pngOf(e)
+	if png == nil {
+		cache[e.Hash] = nil
+		return nil
+	}
+	b, err := ui.DecodeBitmapScaled(png, maxSide)
+	if err != nil {
+		log.Printf("图片解码失败: %v", err)
+		cache[e.Hash] = nil
+		return nil
+	}
+	cache[e.Hash] = b
+	return b
+}
+
+// thumbnail 行内缩略图。
+func (p *Panel) thumbnail(e store.Entry) *ui.Bitmap { return p.bitmapFor(e, thumbDecode) }
+
+// updateTip 选中条目为图片或长文本时,在面板旁展示详情预览窗。
+func (p *Panel) updateTip(hash string) {
+	if p.tip == nil {
+		return
+	}
+	if hash == "" {
+		p.hideTip()
+		return
+	}
+	var e store.Entry
+	ok := false
+	for _, it := range p.all.Peek() {
+		if it.Hash == hash {
+			e, ok = it, true
+			break
+		}
+	}
+	if !ok {
+		p.hideTip()
+		return
+	}
+	show := e.Kind == store.KindImage
+	if !show {
+		txt, _ := e.RepText("public.utf8-plain-text")
+		show = len([]rune(txt)) > longTextTip
+	}
+	if !show {
+		p.hideTip()
+		return
+	}
+	if p.tipOn.Peek() != hash || !p.tip.IsVisible() {
+		p.tipOn.Set(hash)
+		p.placeTip()
+		p.tip.Show()
+	}
+}
+
+// placeTip 预览窗贴面板左侧(左缘放不下换右侧),纵向对齐面板上缘。
+func (p *Panel) placeTip() {
+	px, py := p.win.Position()
+	x := px - tipW - 12
+	if x < 8 {
+		x = px + panelW + 12
+	}
+	y := py + 16
+	disp := mygo.Screen.DisplayNearestPoint(mygo.Point{X: x, Y: y})
+	wa := disp.WorkArea
+	if y+tipH > wa.Y+wa.Height-8 {
+		y = wa.Y + wa.Height - tipH - 8
+	}
+	if y < wa.Y+8 {
+		y = wa.Y + 8
+	}
+	p.tip.SetPosition(x, y)
+}
+
+// tipEntry 预览窗当前展示的条目。
+func (p *Panel) tipEntry() (store.Entry, bool) {
+	h := p.tipOn.Get()
+	for _, e := range p.all.Peek() {
+		if e.Hash == h {
+			return e, true
+		}
+	}
+	return store.Entry{}, false
+}
+
+// fullText 预览窗的完整文本(超上限截断渲染,防止超大条目拖垮 UI)。
+func fullText(e store.Entry) string {
+	txt, _ := e.RepText("public.utf8-plain-text")
+	if txt == "" {
+		if h, _ := e.RepText("public.html"); h != "" {
+			txt = h
+		}
+	}
+	if len(txt) > tipTextMax {
+		return txt[:tipTextMax] + "\n…(内容过长,已截断)"
+	}
+	return txt
+}
+
+// tipView 详情预览窗视图:图片大图 / 文本全文(可滚动)。
+// 内容包在 Dynamic 里:tipOn/all 变化时整块重建(组件体读 signal 只读一次)。
+func (p *Panel) tipView() {
+	ui.ScrollView().Style(s.Of(
+		s.Width(s.Fill), s.Height(s.Fill),
+		s.Padding(14),
+	)).Children(func() {
+		ui.Dynamic(func() {
+			e, ok := p.tipEntry()
+			if !ok {
+				return
+			}
+			if e.Kind == store.KindImage {
+				if b := p.bitmapFor(e, tipImageMax); b != nil {
+					// 填满预览窗内容区,Contain 等比适配(只给 Width 时高度仍取位图固有值)
+					ui.Image(b).Style(s.Of(s.Width(s.Fill), s.Height(tipH-28)))
+				} else {
+					ui.Text("图片(无法解码预览)").Style(s.TextColor(s.Palette.TextMuted))
+				}
+				return
+			}
+			ui.Text(fullText(e)).Style(s.Of(
+				s.FontSize(13), s.Width(s.Fill),
+				s.TextColor(s.Palette.Text),
+			))
+		})
 	})
 }
 
@@ -298,6 +502,7 @@ func (p *Panel) use(e store.Entry) {
 		p.all.Set(items)
 	}
 	p.win.Hide()
+	p.hideTip()
 	// 面板隐藏、原前台 app 收回键盘后再发 Cmd+V(旧版 paste 时序)
 	go func() {
 		time.Sleep(80 * time.Millisecond)
