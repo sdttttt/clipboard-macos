@@ -79,15 +79,6 @@ fmt:
 check: fmt lint test
     @echo "全部通过 ✓"
 
-# 旧版 redb 历史导出为 JSON(供 CLIPSTACK_IMPORT 迁移;会先杀运行中的实例释放库锁)
-export-history out="/tmp/history-export.json":
-    cd tools/redb-export && DEVELOPER_DIR=/Library/Developer/CommandLineTools cargo build
-    -just kill
-    sleep 1
-    ./tools/redb-export/target/debug/redb-export "$HOME/Library/Application Support/ClipStack/history.redb" {{out}}
-    @echo "导入: CLIPSTACK_IMPORT={{out}} open -n build/ClipStack.app(仅当 history.bolt 为空时生效)"
-
 # 清理构建产物(含 .app 与 helper;不动历史数据)
 clean:
     rm -rf build
-    -rm -rf tools/redb-export/target
