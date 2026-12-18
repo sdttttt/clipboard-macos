@@ -12,7 +12,7 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"dev.kms.clipstack/store"
+	"github.com/sdttttt/clipboard-macos/store"
 )
 
 func main() {

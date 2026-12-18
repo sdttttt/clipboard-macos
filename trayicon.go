@@ -9,7 +9,7 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"dev.kms.clipstack/store"
+	"github.com/sdttttt/clipboard-macos/store"
 )
 
 // app 应用装配:存储、面板、托盘。
