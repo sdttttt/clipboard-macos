@@ -51,4 +51,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "${GITHUB_REF_NAME}" build/ClipStack-*-macos-arm64.zip --generate-notes --title "${GITHUB_REF_NAME}"
+        run: |
+          # release 已存在(如手动发布过)时退化为上传覆盖
+          gh release create "${GITHUB_REF_NAME}" build/ClipStack-*-macos-arm64.zip --generate-notes --title "${GITHUB_REF_NAME}" ||
+          gh release upload "${GITHUB_REF_NAME}" build/ClipStack-*-macos-arm64.zip --clobber
