@@ -61,11 +61,11 @@ func (p *Panel) SetupWindow() {
 		Panel:        true, // 悬浮所有 app/全屏之上,不进任务栏/Dock;显示时抢键盘不激活 app
 		Frameless:    true, // 无标题栏
 		AlwaysOnTop:  true,
-		Vibrancy:     mygo.VibrancyHUD, // 毛玻璃(旧版 NSVisualEffectView 语义)
+		Vibrancy:     mygo.VibrancyHUD, // 毛玻璃
 		CornerRadius: 12,
 		Content:      ui.View(p.view),
 	})
-	// 失焦自动隐藏(旧版 hide_on_blur),预览窗同步隐藏
+	// 失焦自动隐藏,预览窗同步隐藏
 	p.win.OnBlur(func() { p.win.Hide(); p.hideTip() })
 
 	// 详情预览窗:面板左侧,悬浮不抢键盘(DisableFocus)
@@ -138,7 +138,7 @@ func (p *Panel) Toggle() {
 	log.Printf("面板: 显示(共 %d 条)", len(p.all.Peek()))
 }
 
-// Refresh 从 store 重建视图快照(旧版 refresh_panel)。
+// Refresh 从 store 重建视图快照。
 func (p *Panel) Refresh() {
 	items, err := p.st.All()
 	if err != nil {
@@ -167,14 +167,14 @@ func (p *Panel) filtered() []store.Entry {
 
 // view 面板视图。只跑一次;结构与快捷键常驻,变化全部走 signal。
 func (p *Panel) view() {
-	// 键盘(旧版 PanelUi on_key_down 的等价物)。
+	// 键盘。
 	// ui.Shortcut:窗口内任意处生效,焦点元素优先吃键;
 	// SearchField 非空时自己吃 Esc(清空),空时放行 → 隐藏面板。
 	ui.Shortcut(0, ui.KeyEscape, p.win.Hide)
 	ui.Shortcut(ui.Cmd, ui.KeyBackspace, p.deleteSelected)
 	ui.Shortcut(0, ui.KeyUp, func() { p.move(-1) })
 	ui.Shortcut(0, ui.KeyDown, func() { p.move(1) })
-	// Enter:无论焦点在搜索框还是列表行,一律激活选中条目(旧版面板根统一处理)
+	// Enter:无论焦点在搜索框还是列表行,一律激活选中条目
 	ui.Shortcut(0, ui.KeyEnter, p.useSelected)
 	for i := 1; i <= 9; i++ {
 		i := i
@@ -503,7 +503,7 @@ func (p *Panel) use(e store.Entry) {
 	}
 	p.win.Hide()
 	p.hideTip()
-	// 面板隐藏、原前台 app 收回键盘后再发 Cmd+V(旧版 paste 时序)
+	// 面板隐藏、原前台 app 收回键盘后再发 Cmd+V
 	go func() {
 		time.Sleep(80 * time.Millisecond)
 		if err := helper.Paste(); err != nil {

@@ -1,5 +1,5 @@
 // Package store 持久化剪贴板历史。
-// 语义对齐旧版 Rust/redb 实现:hash 去重 bump、pinned 置顶、500 条上限、
+// 数据语义:hash 去重 bump、pinned 置顶、500 条上限、
 // 超限淘汰最旧的非 pinned 条目。
 package store
 
@@ -21,17 +21,17 @@ import (
 )
 
 const (
-	// MaxItems 历史条目上限(旧版 MAX_ITEMS)。
+	// MaxItems 历史条目上限。
 	MaxItems = 500
-	// MaxItemBytes 单条目内容总量上限,超出不记录(旧版 MAX_ITEM_BYTES)。
+	// MaxItemBytes 单条目内容总量上限,超出不记录。
 	MaxItemBytes = 10 * 1024 * 1024
-	// PreviewMaxChars 预览文本最大字符数(旧版 PREVIEW_MAX_CHARS)。
+	// PreviewMaxChars 预览文本最大字符数。
 	PreviewMaxChars = 200
 
 	bucketItems = "items"
 )
 
-// Kind 条目种类(旧版 ItemKind;RTF 暂不单独分,归入 Other)。
+// Kind 条目种类。
 type Kind string
 
 const (
@@ -113,7 +113,7 @@ func Open(path string) (*Store, error) {
 // Close 关库。
 func (s *Store) Close() error { return s.db.Close() }
 
-// All 返回全部条目:pinned 优先,组内按 LastUsedAt 降序(旧版 all() 语义)。
+// All 返回全部条目:pinned 优先,组内按 LastUsedAt 降序 语义)。
 func (s *Store) All() ([]Entry, error) {
 	var out []Entry
 	err := s.db.View(func(tx *bolt.Tx) error {
@@ -182,7 +182,7 @@ func NewEntry(kind Kind, reps []Rep) (*Entry, error) {
 	}, nil
 }
 
-// InsertOrBump 存入条目;hash 已存在则刷新数据、提前、计数加一(旧版 insert_or_bump)。
+// InsertOrBump 存入条目;hash 已存在则刷新数据、提前、计数加一。
 // 落库后执行上限淘汰,返回操作后的完整有序列表。
 func (s *Store) InsertOrBump(e *Entry) ([]Entry, error) {
 	err := s.db.Update(func(tx *bolt.Tx) error {
@@ -340,7 +340,7 @@ func truncate(s string, n int) string {
 	return string(r[:n]) + "…"
 }
 
-// pngDimensions 解析 PNG IHDR 的宽高;失败返回 0(旧版 png_dimensions)。
+// pngDimensions 解析 PNG IHDR 的宽高;失败返回 0。
 func pngDimensions(data []byte) (w, h uint32, ok bool) {
 	if len(data) >= 24 && bytes.Equal(data[12:16], []byte("IHDR")) {
 		w = uint32(data[16])<<24 | uint32(data[17])<<16 | uint32(data[18])<<8 | uint32(data[19])
@@ -350,7 +350,7 @@ func pngDimensions(data []byte) (w, h uint32, ok bool) {
 	return 0, 0, false
 }
 
-// filenameFromURL 由 file:///… URL 提取展示名(旧版 filename_from_file_url)。
+// filenameFromURL 由 file:///… URL 提取展示名。
 func filenameFromURL(raw string) string {
 	u := strings.TrimSuffix(strings.TrimPrefix(raw, "file://"), "/")
 	if decoded, err := url.PathUnescape(u); err == nil {
