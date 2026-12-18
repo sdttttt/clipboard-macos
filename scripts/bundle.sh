@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 TAGS=""
 [[ "${1:-}" == "--e2e" ]] && TAGS="-tags e2e"
 
-echo "==> go build release"
+echo "==> go build ${TAGS:+$TAGS }release"
 go build ${TAGS} -trimpath -ldflags "-s -w" -o build/clipstack .
 
 echo "==> swiftc helper"
