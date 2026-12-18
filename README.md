@@ -35,20 +35,9 @@ open -n --stderr /tmp/clipstack.log build/ClipStack.app
 
 数据:`~/Library/Application Support/ClipStack/history.bolt`(与旧版 `history.redb` 并存)。
 
-## 旧版数据迁移
+## 旧版数据迁移(已完成)
 
-```bash
-# 旧版库 → JSON(工具在 tools/redb-export,纯 Rust 无 gpui 依赖)
-(cd tools/redb-export && cargo build)
-pkill -f ClipStack   # 先退出占用库的实例
-tools/redb-export/target/debug/redb-export \
-  ~/Library/Application\ Support/ClipStack/history.redb /tmp/history-export.json
-
-# 新版首启导入(仅当 bolt 库为空)
-CLIPSTACK_IMPORT=/tmp/history-export.json open -n build/ClipStack.app
-```
-
-hash 统一重算为新算法,时间戳/使用计数/置顶保留;旧 TIFF 图片导入时转 PNG。
+旧版 redb 历史(208 条)已于 2026-12-18 迁入 `history.bolt`。迁移工具(`tools/redb-export`,Rust)随迁移完成已移除;如需从旧库重新迁移,从 git 历史取回(`git show 3d67c1b:tools/redb-export/src/main.rs`),导出 JSON 后以 `CLIPSTACK_IMPORT=path.json` 启动即可(仅当 bolt 库为空时导入)。
 
 ## 调试开关(平移旧版)
 
@@ -80,7 +69,6 @@ trayicon.go          程序生成托盘图标 + 托盘菜单
 store/               bbolt 持久层(hash 去重 bump、pinned、淘汰、迁移导入)
 helper/ax.swift      Swift 辅助进程:AX 光标定位、模拟 Cmd+V、授权引导
 helper/client.go     Go 侧 socket 客户端 + spawn
-tools/redb-export/   旧版 redb → JSON 一次性迁移工具(Rust)
 ```
 
 线程模型(mygo 与旧版 gpui 的根本差异):任意 goroutine 调框架 API 自动转发主线程等待,无 AppCell 重入/defer 时序陷阱;UI 状态用 signal,视图函数只跑一次。
