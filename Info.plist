@@ -9,9 +9,9 @@
 	<key>CFBundleIdentifier</key>
 	<string>dev.kms.clipstack</string>
 	<key>CFBundleVersion</key>
-	<string>0.1.0</string>
+	<string>1.0.0</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.0</string>
+	<string>1.0.0</string>
 	<key>CFBundleExecutable</key>
 	<string>clipstack</string>
 	<key>CFBundlePackageType</key>
@@ -26,5 +26,9 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 kms. All rights reserved.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>ClipStack 需要发送键盘事件以将剪贴板内容粘贴回原应用。</string>
+	<key>NSAccessibilityUsageDescription</key>
+	<string>ClipStack 需要辅助功能权限来定位输入光标并将内容粘贴回原应用。</string>
 </dict>
 </plist>
