@@ -10,8 +10,8 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
-	"dev.kms.clipstack/helper"
-	"dev.kms.clipstack/store"
+	"github.com/sdttttt/clipboard-macos/helper"
+	"github.com/sdttttt/clipboard-macos/store"
 )
 
 // 面板尺寸(与 SetupWindow 的 Width/Height 保持一致)

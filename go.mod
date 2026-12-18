@@ -1,4 +1,4 @@
-module dev.kms.clipstack
+module github.com/sdttttt/clipboard-macos
 
 go 1.27.3
 
