@@ -14,10 +14,10 @@ import (
 	"github.com/sdttttt/clipboard-macos/store"
 )
 
-// 面板尺寸(与 SetupWindow 的 Width/Height 保持一致)
+// 面板尺寸常量;窗口创建统一引用这里,避免两处不同步
 const (
-	panelW, panelH = 560, 480
-	tipW, tipH     = 420, 400  // 详情预览窗
+	panelW, panelH = 480, 480
+	tipW, tipH     = 340, 400  // 详情预览窗
 	thumbSide      = 40        // 行内缩略图显示边长(DIP)
 	thumbDecode    = 96        // 行内缩略图解码上限(2x 显示尺寸,Retina)
 	tipImageMax    = 800       // 预览窗大图解码上限
@@ -55,8 +55,8 @@ func NewPanel(st *store.Store) *Panel {
 func (p *Panel) SetupWindow() {
 	p.win = mygo.NewWindow(mygo.WindowOptions{
 		Title:        "ClipStack",
-		Width:        560,
-		Height:       480,
+		Width:        panelW,
+		Height:       panelH,
 		Hidden:       true,
 		Panel:        true, // 悬浮所有 app/全屏之上,不进任务栏/Dock;显示时抢键盘不激活 app
 		Frameless:    true, // 无标题栏
