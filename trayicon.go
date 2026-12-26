@@ -42,9 +42,11 @@ func (a *app) setupTray() {
 	a.tray.OnRightClick(a.tray.PopUpMenu)
 }
 
-// trayIconPNG 程序生成 32x32(16pt@2x)Q 版可爱剪贴板模板图标:
-// 胖圆角板身 + 顶部夹子 + 点点眼 + 微笑嘴 + 腮红。
-// 8x 超采样抗锯齿;近黑 RGB + alpha 成形,IconIsTemplate 时系统自动着色。
+// trayIconPNG 程序生成 32x32(16pt@2x)二次元少女头像剪影模板图标:
+// 实色发量大圆顶 + 半透明脸部(无五官) + 两侧侧发 + 刘海三束 + 头顶呆毛。
+// 8x 超采样抗锯齿;实心图元取 max 叠加,脸部/刘海用 ASSIGN 直接覆写覆盖度,
+// 才能把发量在脸区域改写为半透明、再把刘海改回实色。
+// 近黑 RGB + alpha 成形,IconIsTemplate 时系统自动着色。
 func trayIconPNG() []byte {
 	const (
 		S      = 32          // 输出边长(图标像素)
@@ -53,9 +55,10 @@ func trayIconPNG() []byte {
 	)
 	N := S * SS
 
-	// cover 子样本覆盖度(0..1);图元按自身不透明度取 max 叠加,不做相乘。
+	// cover 子样本覆盖度(0..1);坐标均为子采样空间(图标坐标 × origin)。
 	cover := make([]float64, N*N)
-	paint := func(opacity float64, hit func(sx, sy float64) bool) {
+	// paintMax 实心图元:覆盖区内取 max(alpha),实色图元之间互不影响。
+	paintMax := func(opacity float64, hit func(sx, sy float64) bool) {
 		for sy := 0; sy < N; sy++ {
 			for sx := 0; sx < N; sx++ {
 				if !hit(float64(sx)+0.5, float64(sy)+0.5) {
@@ -67,55 +70,112 @@ func trayIconPNG() []byte {
 			}
 		}
 	}
-	// inRRect 点是否在圆角矩形内:先做轴对齐范围检查,再把角区收敛到圆心判距。
-	inRRect := func(sx, sy, x0, y0, x1, y1, r float64) bool {
-		if sx < x0 || sx > x1 || sy < y0 || sy > y1 {
-			return false
+	// paintAssign 覆写图元:覆盖区内直接赋值 alpha(非 max),
+	// 用于后绘制图元改写先绘制图元(脸部半透明压过发量、刘海实色盖回脸)。
+	paintAssign := func(alpha float64, hit func(sx, sy float64) bool) {
+		for sy := 0; sy < N; sy++ {
+			for sx := 0; sx < N; sx++ {
+				if hit(float64(sx)+0.5, float64(sy)+0.5) {
+					cover[sy*N+sx] = alpha
+				}
+			}
 		}
-		cx := min(max(sx, x0+r), x1-r)
-		cy := min(max(sy, y0+r), y1-r)
-		dx, dy := sx-cx, sy-cy
-		return dx*dx+dy*dy <= r*r
 	}
 
-	// 以下坐标均为图标坐标系,乘 origin 换算到子采样空间。
-	// 胖圆角板身(描边):外框 (3.5,8.5)-(28.5,28.5) r=5.5,描边宽 2.2
-	bx0, by0, bx1, by1 := 3.5*origin, 8.5*origin, 28.5*origin, 28.5*origin
-	br, bw := 5.5*origin, 2.2*origin
-	paint(1, func(sx, sy float64) bool {
-		return inRRect(sx, sy, bx0, by0, bx1, by1, br) &&
-			!inRRect(sx, sy, bx0+bw, by0+bw, bx1-bw, by1-bw, max(br-bw, 0.5*origin))
-	})
-	// 顶部夹子(实心):(11.5,4.5)-(20.5,9.5) r=2.2
-	paint(1, func(sx, sy float64) bool {
-		return inRRect(sx, sy, 11.5*origin, 4.5*origin, 20.5*origin, 9.5*origin, 2.2*origin)
-	})
-	// 点点眼(实心圆):圆心 (12.2,17.3) 与 (19.8,17.3),r=2.2
-	for _, ex := range []float64{12.2, 19.8} {
-		cx, cy, r := ex*origin, 17.3*origin, 2.2*origin
-		paint(1, func(sx, sy float64) bool {
+	inEllipse := func(sx, sy, cx, cy, rx, ry float64) bool {
+		dx, dy := (sx-cx)/rx, (sy-cy)/ry
+		return dx*dx+dy*dy <= 1
+	}
+	// inPoly 射线法判点在多边形内;pts 为展平的 [x0,y0,x1,y1,...] 顶点。
+	inPoly := func(sx, sy float64, pts []float64) bool {
+		inside := false
+		j := len(pts) - 2
+		for i := 0; i < len(pts); i += 2 {
+			xi, yi := pts[i], pts[i+1]
+			xj, yj := pts[j], pts[j+1]
+			if (yi > sy) != (yj > sy) && sx < (xj-xi)*(sy-yi)/(yj-yi)+xi {
+				inside = !inside
+			}
+			j = i
+		}
+		return inside
+	}
+	// quadPts 二次贝塞尔参数式采样为折线顶点(图标坐标系):
+	// B(t) = (1-t)²·起点 + 2(1-t)t·控制点 + t²·终点,控制点不在曲线上。
+	quadPts := func(x0, y0, cx, cy, x1, y1 float64, n int) []float64 {
+		pts := make([]float64, 0, 2*(n+1))
+		for i := 0; i <= n; i++ {
+			t := float64(i) / float64(n)
+			u := 1 - t
+			pts = append(pts, u*u*x0+2*u*t*cx+t*t*x1, u*u*y0+2*u*t*cy+t*t*y1)
+		}
+		return pts
+	}
+
+	// 1. 发量大圆顶(实心椭圆):圆心 (16,12.5) rx=11.8 ry=9.5
+	{
+		cx, cy, rx, ry := 16*origin, 12.5*origin, 11.8*origin, 9.5*origin
+		paintMax(1, func(sx, sy float64) bool { return inEllipse(sx, sy, cx, cy, rx, ry) })
+	}
+	// 2. 太阳穴加宽(实心圆):圆心 (6.5,17) 与 (25.5,17) r=4.2
+	for _, px := range []float64{6.5, 25.5} {
+		cx, cy, r := px*origin, 17*origin, 4.2*origin
+		paintMax(1, func(sx, sy float64) bool {
 			dx, dy := sx-cx, sy-cy
 			return dx*dx+dy*dy <= r*r
 		})
 	}
-	// 微笑嘴(圆弧):圆心 (16,18.6) r=3.4,角度 15°..165°(y 向下即下弯笑),描边宽 2.0
+	// 3. 脸部(ASSIGN 半透明 0.22):两段二次贝塞尔围成的含下巴尖闭合多边形。
+	// 控制点坐标已按曲线中点 = 0.25·起点 + 0.5·控制点 + 0.25·终点 校准,勿再修正。
 	{
-		cx, cy, r, hw := 16*origin, 18.6*origin, 3.4*origin, 1.0*origin // hw = 描边半宽
-		paint(1, func(sx, sy float64) bool {
+		pts := quadPts(8.4, 13.5, 4.8, 23.45, 16, 27.6, 20)                      // 曲线段A:左脸颊→下巴尖
+		pts = append(pts, quadPts(16, 27.6, 27.2, 23.45, 23.6, 13.5, 20)[2:]...) // 段B:下巴尖→右脸颊
+		for i := range pts {
+			pts[i] *= origin
+		}
+		minX, minY, maxX, maxY := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
+		for i := 0; i < len(pts); i += 2 {
+			minX, maxX = math.Min(minX, pts[i]), math.Max(maxX, pts[i])
+			minY, maxY = math.Min(minY, pts[i+1]), math.Max(maxY, pts[i+1])
+		}
+		paintAssign(0.22, func(sx, sy float64) bool {
+			return sx >= minX && sx <= maxX && sy >= minY && sy <= maxY && inPoly(sx, sy, pts)
+		})
+	}
+	// 4. 侧发(实心多边形,脸部之后绘制,盖回被 ASSIGN 压暗的两侧脸颊)
+	for _, raw := range [][]float64{
+		{3.8, 14, 8.5, 14, 8.5, 22, 6.8, 26.8, 4.2, 25.8},      // 左
+		{23.5, 14, 28.2, 14, 27.8, 25.8, 25.2, 26.8, 23.5, 22}, // 右
+	} {
+		pts := make([]float64, len(raw))
+		for i, v := range raw {
+			pts[i] = v * origin
+		}
+		paintMax(1, func(sx, sy float64) bool { return inPoly(sx, sy, pts) })
+	}
+	// 5. 刘海三束(ASSIGN 实色 1.0,盖在脸上沿,把发际线处的半透明脸改回实色)
+	for _, raw := range [][]float64{
+		{8.9, 10.5, 13, 13.2, 12.4, 17.2, 10.2, 14.8, 9.0, 15.8},
+		{13.5, 11.5, 16.6, 13.5, 17.4, 18.4, 15.4, 15.2, 13.2, 16.4},
+		{19, 13.2, 23.1, 10.5, 23.1, 15.8, 20.5, 14.6, 18.6, 17},
+	} {
+		pts := make([]float64, len(raw))
+		for i, v := range raw {
+			pts[i] = v * origin
+		}
+		paintAssign(1, func(sx, sy float64) bool { return inPoly(sx, sy, pts) })
+	}
+	// 6. 呆毛(圆弧描边):圆心 (16.8,4.4) r=2.6,描边宽 1.4。
+	// 图像坐标 y 向下,-90° 即正上方;atan2 返回 -180..180,区间必须写 -150..-30。
+	{
+		cx, cy, r, hw := 16.8*origin, 4.4*origin, 2.6*origin, 0.7*origin // hw = 描边半宽
+		paintMax(1, func(sx, sy float64) bool {
 			dx, dy := sx-cx, sy-cy
 			if math.Abs(math.Hypot(dx, dy)-r) > hw {
 				return false
 			}
 			deg := math.Atan2(dy, dx) * 180 / math.Pi
-			return deg >= 15 && deg <= 165
-		})
-	}
-	// 腮红(半透明圆):圆心 (8.6,20.6) 与 (23.4,20.6),r=1.7,alpha 0.5
-	for _, ex := range []float64{8.6, 23.4} {
-		cx, cy, r := ex*origin, 20.6*origin, 1.7*origin
-		paint(0.5, func(sx, sy float64) bool {
-			dx, dy := sx-cx, sy-cy
-			return dx*dx+dy*dy <= r*r
+			return deg >= -150 && deg <= -30
 		})
 	}
 
