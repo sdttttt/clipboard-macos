@@ -2,17 +2,14 @@
 //
 // 职责(mygo 纯 Go 做不了的系统级操作):
 //   1. AX 光标定位:焦点文本控件插入点的屏幕坐标(面板锚定用)
-//   2. 模拟 Cmd+V:选中条目后直接粘贴回原前台 app
-//   3. 辅助功能权限引导:未授权时弹系统授权弹窗(每进程一次)
+//   2. 辅助功能权限引导:未授权时弹系统授权弹窗(每进程一次)
 //
 // 两者共用「辅助功能」权限(ad-hoc 重建后授权可能失效需重勾)。
 // 协议:Unix socket /tmp/dev.kms.clipstack.helper.sock,JSON 行:
 //   → {"op":"caret"}    ← {"ok":true,"x":123.0,"y":456.0} / {"ok":false}
-//   → {"op":"paste"}    ← {"ok":true} / {"ok":false,"error":"..."}
 //   → {"op":"trusted"}  ← {"ok":true,"trusted":true}
 // 已有实例监听同一 socket 时(bind 失败)直接退出,旧实例继续服务。
 
-import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
@@ -79,22 +76,6 @@ func copyParamAttr(_ element: AXUIElement, _ name: String, _ param: CFTypeRef) -
     return val
 }
 
-// MARK: - 模拟 Cmd+V
-
-func sendCmdV() -> String? {
-    guard requestTrustIfNeeded() else {
-        return "无辅助功能权限(已弹授权引导);内容已写回剪贴板,可手动 Cmd+V"
-    }
-    for down in [true, false] {
-        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: down) else {
-            continue
-        }
-        event.flags = .maskCommand
-        event.post(tap: .cghidEventTap)
-    }
-    return nil
-}
-
 // MARK: - Socket 服务
 
 func respond(_ fd: Int32, _ dict: [String: Any]) {
@@ -124,12 +105,6 @@ func handle(_ line: String, _ fd: Int32) {
             respond(fd, ["ok": true, "x": x, "y": y])
         } else {
             respond(fd, ["ok": false])
-        }
-    case "paste":
-        if let err = sendCmdV() {
-            respond(fd, ["ok": false, "error": err])
-        } else {
-            respond(fd, ["ok": true])
         }
     case "trusted":
         respond(fd, ["ok": true, "trusted": isTrusted()])

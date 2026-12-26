@@ -11,7 +11,7 @@ ClipStack — macOS 剪贴板历史工具,**Go + mygo 框架**(egoist/mygo v1.0.
 - 面板:`WindowOptions{Panel, Frameless, VibrancyHUD, CornerRadius}`;失焦隐藏 `OnBlur(Hide)`
 - UI:原生 UI(views + signals),`ui.SearchField` + `ui.List` 虚拟化,signal 驱动
 - 存储:bbolt(`store/`,纯 Go 零原生依赖;FTS 等未来需求走纯 Go 方案,接口已隔离)
-- **Swift helper**(`helper/ax.swift` → `ClipStackHelper`):mygo 纯 Go 做不了的两件事——AXUIElement 光标定位、CGEvent 模拟 Cmd+V 自动粘贴;Unix socket JSON 行协议;授权引导(每进程一次)
+- **Swift helper**(`helper/ax.swift` → `ClipStackHelper`):mygo 纯 Go 做不了的事——AXUIElement 光标定位(面板锚定);Unix socket JSON 行协议;授权引导(每进程一次)
 - bundle id `dev.kms.clipstack`;数据 `~/Library/Application Support/ClipStack/history.bolt`
 
 ## 常用命令
@@ -50,9 +50,9 @@ mygo-automation open --socket /tmp/cs.sock   # snapshot / fill / key / press / s
 1. bbolt 文件锁:杀旧进程后等 ~1.5s 再启动,否则 `打开历史库失败: timeout`
 2. 超大内容捕获:错误必须显式传播打日志,不能吞成 nil
 3. 本机**没有完整 Xcode**(只有 CommandLineTools):`swiftc`/`go` 均走 CLT 正常可用
-4. ad-hoc 签名每次重建 cdhash 变化 → 辅助功能授权静默失效,「突然不能粘贴」先重勾权限
+4. ad-hoc 签名每次重建 cdhash 变化 → 辅助功能授权静默失效,「光标锚定不生效」先重勾权限
 5. git 推送:GitHub 开了邮箱隐私限制,提交邮箱必须用 noreply(`{id}+sdttttt@users.noreply.github.com`)
 
 ## 未实施(后续里程碑)
 
-图片缩略图行内渲染、FTS 全文搜索(sqlite 插件)、热键可配置(shortcut-recorder)、开机启动、pinned 交互 UI、IME 合成串真实键盘确认、自动粘贴 80ms 延迟校准、Cmd+↑↓ 列表首尾。
+图片缩略图行内渲染、FTS 全文搜索(sqlite 插件)、热键可配置(shortcut-recorder)、开机启动、pinned 交互 UI、IME 合成串真实键盘确认、Cmd+↑↓ 列表首尾。

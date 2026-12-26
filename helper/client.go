@@ -1,5 +1,5 @@
 // Package helper 与 Swift 辅助进程(ClipStackHelper)通信:
-// AX 光标定位、模拟 Cmd+V 粘贴、辅助功能权限状态。
+// AX 光标定位、辅助功能权限状态。
 // 协议见 helper/ax.swift 头注释。
 package helper
 
@@ -68,18 +68,6 @@ func Caret() (x, y float64, ok bool) {
 	return r.X, r.Y, true
 }
 
-// Paste 模拟 Cmd+V。未授权时 helper 已弹授权引导,error 带说明。
-func Paste() error {
-	r, err := call("paste", 2*time.Second)
-	if err != nil {
-		return err
-	}
-	if !r.OK {
-		return errors.New(r.Error)
-	}
-	return nil
-}
-
 // EnsureRunning 找到并拉起 helper(若 socket 已有实例服务则跳过)。
 // 查找顺序:CLIPSTACK_HELPER 环境变量 → 可执行文件同目录 ClipStackHelper(bundle)。
 func EnsureRunning() {
@@ -117,5 +105,5 @@ func EnsureRunning() {
 		log.Printf("helper 启动后 socket 未就绪 (%s)", bin)
 		return
 	}
-	log.Printf("未找到 helper(ClipStackHelper);光标锚定与自动粘贴不可用")
+	log.Printf("未找到 helper(ClipStackHelper);光标锚定不可用")
 }

@@ -54,11 +54,11 @@ capture.go           Clipboard.OnChanged → 读格式 → 构造条目 → 入�
 panel.go             面板 + 详情预览窗(SearchField、虚拟化 List、缩略图、键盘、写回)
 trayicon.go          程序生成托盘图标 + 托盘菜单
 store/               bbolt 持久层(去重 bump、置顶、淘汰、导入)
-helper/ax.swift      Swift 辅助进程:AX 光标定位、模拟 Cmd+V、权限引导
+helper/ax.swift      Swift 辅助进程:AX 光标定位、权限引导
 helper/client.go     Go 侧 socket 客户端 + spawn
 scripts/bundle.sh    组装 .app(go build + swiftc + codesign)
 ```
 
-UI 状态全部用 signal,视图函数只跑一次;任意 goroutine 可调框架 API(自动转发主线程)。需要系统级 C API 的两件事(AX 定位、CGEvent 粘贴)隔离在 Swift helper,经 Unix socket JSON 行协议调用。
+UI 状态全部用 signal,视图函数只跑一次;任意 goroutine 可调框架 API(自动转发主线程)。需要系统级 C API 的 AX 定位隔离在 Swift helper,经 Unix socket JSON 行协议调用。
 
 CI(GitHub Actions):push/PR 自动 `go test` + `go vet` + bundle 并上传产物;打 `v*` tag 自动创建 Release 附 macOS arm64 zip。

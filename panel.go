@@ -83,7 +83,7 @@ func (p *Panel) SetupWindow() {
 		Content:      ui.View(p.tipView),
 	})
 
-	// 拉起 Swift helper(AX 光标定位 + 模拟 Cmd+V;找不到时功能退化,不阻塞)
+	// 拉起 Swift helper(AX 光标定位;找不到时功能退化,不阻塞)
 	go helper.EnsureRunning()
 }
 
