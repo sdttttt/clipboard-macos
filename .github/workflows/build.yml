@@ -33,8 +33,9 @@ jobs:
 
       - name: Smoke
         run: |
-          test -x build/ClipStack.app/Contents/MacOS/clipstack
+          test -x build/ClipStack.app/Contents/MacOS/ClipStack
           test -x build/ClipStack.app/Contents/MacOS/ClipStackHelper
+          test -f build/ClipStack.app/Contents/Resources/AppIcon.icns
           codesign -dv build/ClipStack.app
 
       - name: Zip

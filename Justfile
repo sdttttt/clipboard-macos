@@ -16,9 +16,13 @@ build: helper
     go build -o build/clipstack-dev .
     @echo "build/clipstack-dev ✓"
 
-# 完整构建:.app(release + Swift helper + ad-hoc 签名)
+# 完整构建:.app(release + Swift helper + AppIcon + Info.plist + ad-hoc 签名)
+# 产物 build/ClipStack.app;安装自行拷到 /Applications
 bundle:
     ./scripts/bundle.sh
+
+# 标准 macOS App 打包入口(= bundle)
+alias app := bundle
 
 # e2e 构建(带 automation 插件,配 mygo-automation 驱动验证)
 bundle-e2e:
@@ -30,7 +34,7 @@ run-dev: build
 
 # 构建并前台运行 .app(与真实 bundle 行为一致;Ctrl-C 退出)
 run: bundle
-    ./build/ClipStack.app/Contents/MacOS/clipstack
+    ./build/ClipStack.app/Contents/MacOS/ClipStack
 
 # 清场:杀掉所有 ClipStack 进程(bbolt 锁释放需 ~1.5s,再启动前等一下)
 kill:
@@ -56,7 +60,7 @@ debug: bundle
 e2e: bundle-e2e
     -just kill
     sleep 1.5
-    @MYGO_AUTOMATION=/tmp/cs.sock nohup ./build/ClipStack.app/Contents/MacOS/clipstack > /tmp/clipstack-e2e.log 2>&1 &
+    @MYGO_AUTOMATION=/tmp/cs.sock nohup ./build/ClipStack.app/Contents/MacOS/ClipStack > /tmp/clipstack-e2e.log 2>&1 &
     @sleep 3 && mygo-automation open --socket /tmp/cs.sock && mygo-automation snapshot
 
 # 查看运行日志

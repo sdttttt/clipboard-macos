@@ -29,7 +29,7 @@ CLIPSTACK_SEARCH=词 …    # 启动 2.5s 后注入搜索词
 CLIPSTACK_HELPER=path    # helper 二进制路径
 
 # e2e 自动化(框架自带)
-MYGO_AUTOMATION=/tmp/cs.sock ./build/ClipStack.app/Contents/MacOS/clipstack &
+MYGO_AUTOMATION=/tmp/cs.sock ./build/ClipStack.app/Contents/MacOS/ClipStack &
 mygo-automation open --socket /tmp/cs.sock   # snapshot / fill / key / press / screenshot
 ```
 
