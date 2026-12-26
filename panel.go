@@ -66,7 +66,7 @@ func (p *Panel) SetupWindow() {
 		Content:      ui.View(p.view),
 	})
 	// 失焦自动隐藏,预览窗同步隐藏
-	p.win.OnBlur(func() { p.win.Hide(); p.hideTip() })
+	p.win.OnBlur(p.hideAll)
 
 	// 详情预览窗:面板左侧,悬浮不抢键盘(DisableFocus)
 	p.tip = mygo.NewWindow(mygo.WindowOptions{
@@ -93,6 +93,12 @@ func (p *Panel) hideTip() {
 		p.tip.Hide()
 		p.tipOn.Set("")
 	}
+}
+
+// hideAll 隐藏面板与详情预览窗(所有关闭路径统一走这里)。
+func (p *Panel) hideAll() {
+	p.win.Hide()
+	p.hideTip()
 }
 
 // anchorNear 把面板锚定到屏幕坐标 (x, y) 附近,clamp 到该屏幕工作区。
@@ -123,7 +129,7 @@ func (p *Panel) Toggle() {
 	}
 	if p.win.IsVisible() {
 		log.Printf("面板: 隐藏")
-		p.win.Hide()
+		p.hideAll()
 		return
 	}
 	p.Refresh()
@@ -175,7 +181,7 @@ func (p *Panel) view() {
 	// 键盘。
 	// ui.Shortcut:窗口内任意处生效,焦点元素优先吃键;
 	// SearchField 非空时自己吃 Esc(清空),空时放行 → 隐藏面板。
-	ui.Shortcut(0, ui.KeyEscape, p.win.Hide)
+	ui.Shortcut(0, ui.KeyEscape, p.hideAll)
 	ui.Shortcut(ui.Cmd, ui.KeyBackspace, p.deleteSelected)
 	ui.Shortcut(0, ui.KeyUp, func() { p.move(-1) })
 	ui.Shortcut(0, ui.KeyDown, func() { p.move(1) })
@@ -506,8 +512,7 @@ func (p *Panel) use(e store.Entry) {
 	} else {
 		p.all.Set(items)
 	}
-	p.win.Hide()
-	p.hideTip()
+	p.hideAll()
 }
 
 // writeBack 按条目的表示写回剪贴板:一次写入全部格式(保持多表示)。
