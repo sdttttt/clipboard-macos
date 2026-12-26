@@ -42,21 +42,20 @@ func (a *app) setupTray() {
 	a.tray.OnRightClick(a.tray.PopUpMenu)
 }
 
-// trayIconPNG 程序生成 32x32(16pt@2x) Alma LOGO 风少女线稿模板图标:
-// 黑白线稿风齐肩 bob 短发少女的细线线稿 — bob 发型内扣轮廓、斜刘海下缘波浪、
-// 脸部轮廓与下巴、脸侧发丝、小花发饰(花蕊/花瓣实心小圆点)、肩线与衣领 V,
-// 无五官。除花蕊小圆点外全部为细线描边,无填充(统一线宽 1.15)。
+// trayIconPNG 程序生成 32x32(16pt@2x) 纸质笔记本线稿模板图标:
+// 细线线稿风 — 圆角本子外框(四直边 + 四角 90° 圆弧连成闭合折线)
+// + 左侧四个装订圈(实心小圆点,骑在本子左边缘上) + 三行字线(第三行略短),
+// 除装订圈外均为细线描边、无填充(外框线宽 1.15,字线 1.0)。
 // 8x 超采样抗锯齿;描边 = 沿路径按 0.25 图标单位步长盖章半径 w/2 的实心圆,
-// 覆盖度取 max;二次贝塞尔按参数式每段 24 点采样转多边形顶点;
-// 降采样为各输出像素 8x8 子样本平均覆盖度 → alpha 通道。
+// 覆盖度取 max;降采样为各输出像素 8x8 子样本平均覆盖度 → alpha 通道。
 // 近黑 RGB + alpha 成形,IconIsTemplate 时系统自动着色。
 func trayIconPNG() []byte {
 	const (
 		S     = 32   // 输出边长(图标像素)
 		SS    = 8    // 每轴子采样数(超采样)
 		step  = 0.25 // 描边盖章步长(图标单位)
-		w     = 1.15 // 统一线宽(图标单位)
-		quadN = 24   // 二次贝塞尔每段采样点数
+		w     = 1.15 // 本子外框线宽(图标单位)
+		wLine = 1.0  // 字线线宽(图标单位)
 	)
 	N := S * SS
 
@@ -111,54 +110,19 @@ func trayIconPNG() []byte {
 		}
 	}
 
-	// quadPts 二次贝塞尔参数式采样为折线顶点(图标坐标系,每段 quadN 点):
-	// B(t) = (1-t)²·起点 + 2(1-t)t·控制点 + t²·终点,控制点不在曲线上。
-	quadPts := func(x0, y0, cx, cy, x1, y1 float64) []float64 {
-		pts := make([]float64, 0, 2*(quadN+1))
-		for i := 0; i <= quadN; i++ {
-			t := float64(i) / float64(quadN)
-			u := 1 - t
-			pts = append(pts, u*u*x0+2*u*t*cx+t*t*x1, u*u*y0+2*u*t*cy+t*t*y1)
-		}
-		return pts
+	// 1. 本子本体:圆角矩形外框描边(四直边 + 四角 90° 圆弧的连续折线)
+	strokePolyline(roundedRectPts(8.5, 4.5, 23.5, 27.5, 2.5), w)
+	// 2. 装订圈 ×4:实心小圆点,骑在本子左边缘 x=8.5 上
+	//    (stamp 中心与半径均已乘 SS,全部在子采样空间)
+	for _, cy := range [4]float64{8.5, 13.0, 17.5, 22.0} {
+		stamp(7.6*SS, cy*SS, 1.15*SS)
 	}
-
-	// 1. bob 发型外轮廓:三段二次贝塞尔连成一条连续开放路径
-	// (左下内扣 → 经头顶 → 右下内扣)
-	{
-		pts := quadPts(5.2, 25.5, 3.2, 16, 7.0, 10.2)
-		pts = append(pts, quadPts(7.0, 10.2, 16, 2.8, 25.0, 10.2)[2:]...) // 首点与上段末点重复,跳过
-		pts = append(pts, quadPts(25.0, 10.2, 28.8, 16, 26.8, 25.5)[2:]...)
-		strokePolyline(pts, w)
-	}
-	// 2. 刘海下缘波浪:折线
-	strokePolyline([]float64{
-		7.4, 13.2, 9.6, 14.6, 11.2, 13.4, 13.4, 14.8, 16, 13.6,
-		18.6, 14.8, 20.8, 13.4, 22.4, 14.6, 24.6, 13.2,
-	}, w)
-	// 3. 脸部轮廓:四段二次贝塞尔连成开放曲线(左脸颊 → 下巴 → 右脸颊)
-	{
-		pts := quadPts(7.4, 13.2, 6.8, 19, 10.8, 22.8)
-		pts = append(pts, quadPts(10.8, 22.8, 13.2, 25.6, 16, 26.2)[2:]...) // 首点与上段末点重复,跳过
-		pts = append(pts, quadPts(16, 26.2, 18.8, 25.6, 21.2, 22.8)[2:]...)
-		pts = append(pts, quadPts(21.2, 22.8, 25.2, 19, 24.6, 13.2)[2:]...)
-		strokePolyline(pts, w)
-	}
-	// 4. 脸侧发丝:左右两条短线
-	strokePolyline([]float64{7.0, 12.6, 6.4, 17, 7.2, 21.5}, w)
-	strokePolyline([]float64{25.0, 12.6, 25.6, 17, 24.8, 21.5}, w)
-	// 5. 小花发饰(右上):茎折线 + 花蕊/花瓣实心小圆点(唯一的填充元素;
-	//    stamp 中心与半径均已乘 SS,全部在子采样空间)
-	strokePolyline([]float64{22.6, 8.2, 23.4, 6.6, 25.0, 6.2}, w)
-	stamp(23.6*SS, 5.6*SS, 1.0*SS)
-	stamp(25.2*SS, 5.2*SS, 1.0*SS)
-	stamp(26.2*SS, 6.2*SS, 0.9*SS)
-	stamp(24.4*SS, 6.6*SS, 0.7*SS)
-	// 6. 肩线:左右两段二次贝塞尔
-	strokePolyline(quadPts(4.8, 31.5, 9.5, 27.8, 15.2, 27.2), w)
-	strokePolyline(quadPts(27.2, 31.5, 22.5, 27.8, 16.8, 27.2), w)
-	// 7. 衣领 V:折线
-	strokePolyline([]float64{13.6, 27.4, 16, 30.6, 18.4, 27.4}, w)
+	// 3. 字线 ×3:水平开放折线,第三行略短
+	//    (y 均取 x.5:y·SS ≡ 4 (mod 8) 时盖章恰对齐子采样块,单像素锐利;
+	//    整数 y 会把覆盖摊到相邻两块各 ~40% alpha,线发虚)
+	strokePolyline([]float64{11.5, 11.5, 20.5, 11.5}, wLine)
+	strokePolyline([]float64{11.5, 14.5, 20.5, 14.5}, wLine)
+	strokePolyline([]float64{11.5, 17.5, 19.0, 17.5}, wLine)
 
 	// 降采样:每输出像素 = 对应 8x8 子样本块平均覆盖度 → alpha;RGB 取模板近黑色。
 	img := image.NewRGBA(image.Rect(0, 0, S, S))
@@ -181,4 +145,30 @@ func trayIconPNG() []byte {
 		return nil
 	}
 	return buf.Bytes()
+}
+
+// roundedRectPts 圆角矩形描边路径(图标坐标,y 向下,顺时针闭合折线):
+// 四条直边 + 四角 90° 圆弧各 14 点(i=0..arcN,a = a0 + π/2·i/arcN)连成连续折线,
+// 点 = 圆心 + (r·cos a, r·sin a) — 即参考式 圆心 + (r·sinθ, ±r·cosθ)
+// 的象限变换,y 向下坐标系中 a 增即顺时针;弧首点与直边末点重合,跳过。
+func roundedRectPts(x0, y0, x1, y1, r float64) []float64 {
+	const arcN = 13 // 每弧采样份数(共 arcN+1 = 14 点,含两端)
+	pts := make([]float64, 0, 2+2*4*(arcN+1))
+	add := func(x, y float64) { pts = append(pts, x, y) }
+	arc := func(cx, cy, a0 float64) {
+		for i := 1; i <= arcN; i++ { // 首点与上一段末点重合,从 i=1 开始
+			a := a0 + math.Pi/2*float64(i)/float64(arcN)
+			add(cx+r*math.Cos(a), cy+r*math.Sin(a))
+		}
+	}
+	add(x0+r, y0)               // 顶边起点
+	add(x1-r, y0)               // 顶边终点
+	arc(x1-r, y0+r, -math.Pi/2) // 右上角弧 → (x1, y0+r)
+	add(x1, y1-r)               // 右边终点
+	arc(x1-r, y1-r, 0)          // 右下角弧 → (x1-r, y1)
+	add(x0+r, y1)               // 底边终点
+	arc(x0+r, y1-r, math.Pi/2)  // 左下角弧 → (x0, y1-r)
+	add(x0, y0+r)               // 左边终点
+	arc(x0+r, y0+r, math.Pi)    // 左上角弧 → 起点,闭合
+	return pts
 }
