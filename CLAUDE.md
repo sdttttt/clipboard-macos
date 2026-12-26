@@ -53,6 +53,17 @@ mygo-automation open --socket /tmp/cs.sock   # snapshot / fill / key / press / s
 4. ad-hoc 签名每次重建 cdhash 变化 → 辅助功能授权静默失效,「光标锚定不生效」先重勾权限
 5. git 推送:GitHub 开了邮箱隐私限制,提交邮箱必须用 noreply(`{id}+sdttttt@users.noreply.github.com`)
 
+## 提交规范
+
+所有提交(含委派 agent 的提交)遵守 **Conventional Commits**,格式 `type(scope): 中文描述`。
+
+- 常用 type:`feat` / `fix` / `docs` / `style` / `refactor` / `perf` / `test` / `build` / `ci` / `chore` / `revert`
+- scope 用模块名:`panel` / `trayicon` / `helper` / `store` / `bundle` 等,不适用可省略
+- 破坏性变更在 type 后加 `!`(如 `feat!:`)
+- 主题行中文即可;正文写要点:根因、改动、验证结果
+- 提交前确认仓库本地 git email 为 noreply:`42728902+sdttttt@users.noreply.github.com`——**ID 必须是 42728902**(与账号 sdttttt 匹配;历史曾抄错 ID 导致提交归属陌生账号)
+- 正例:`fix(panel): 热键关闭面板时 Tip 预览窗遗留`;反例:`修复了一些bug`(无 type/scope,不可检索)
+
 ## 未实施(后续里程碑)
 
 图片缩略图行内渲染、FTS 全文搜索(sqlite 插件)、热键可配置(shortcut-recorder)、开机启动、pinned 交互 UI、IME 合成串真实键盘确认、Cmd+↑↓ 列表首尾。
