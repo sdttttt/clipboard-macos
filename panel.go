@@ -3,7 +3,6 @@ package main
 import (
 	"log"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -498,7 +497,7 @@ func (p *Panel) deleteSelected() {
 	p.all.Set(items)
 }
 
-// use 使用条目:写回剪贴板 + bump + 隐藏面板 + 模拟 Cmd+V(选中即粘贴)。
+// use 使用条目:写回剪贴板 + bump + 隐藏面板。粘贴由用户手动 Cmd+V 完成。
 func (p *Panel) use(e store.Entry) {
 	writeBack(e)
 	e.LastUsedAt = timeNowMs()
@@ -509,13 +508,6 @@ func (p *Panel) use(e store.Entry) {
 	}
 	p.win.Hide()
 	p.hideTip()
-	// 面板隐藏、原前台 app 收回键盘后再发 Cmd+V
-	go func() {
-		time.Sleep(80 * time.Millisecond)
-		if err := helper.Paste(); err != nil {
-			log.Printf("自动粘贴跳过: %v(内容已写回剪贴板,可手动 Cmd+V)", err)
-		}
-	}()
 }
 
 // writeBack 按条目的表示写回剪贴板:一次写入全部格式(保持多表示)。
