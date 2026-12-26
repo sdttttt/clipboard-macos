@@ -31,6 +31,7 @@ type Panel struct {
 	win       *mygo.Window
 	tip       *mygo.Window // 详情预览窗(面板左侧,不抢键盘)
 	st        *store.Store
+	list      *ui.ListElement[store.Entry, string] // 历史列表(显示面板时用它滚回顶部)
 	query     *ui.Signal[string]
 	all       *ui.Signal[[]store.Entry] // 排序后的全量条目
 	sel       *ui.Signal[string]        // 选中条目的 hash(List 的 key)
@@ -133,6 +134,11 @@ func (p *Panel) Toggle() {
 	} else if cur := mygo.Screen.CursorScreenPoint(); cur.X != 0 || cur.Y != 0 {
 		p.anchorNear(float64(cur.X), float64(cur.Y))
 	}
+	// 每次显示都把历史列表滚回顶部(虚拟化列表,走框架滚动 API;
+	// 首次显示列表尚未构建,其本来就在顶部,跳过即可)
+	if p.list != nil {
+		p.list.ScrollTo(0, s.Start)
+	}
 	p.win.Show()
 	p.win.Focus() // Panel 窗口:取键盘但不激活 app,原前台 app 不失焦
 	log.Printf("面板: 显示(共 %d 条)", len(p.all.Peek()))
@@ -228,7 +234,7 @@ func (p *Panel) view() {
 			Placeholder("搜索剪贴板历史").
 			AutoFocus().
 			Style(s.FontSize(14))
-		ui.List(func() []store.Entry { return p.filtered() },
+		p.list = ui.List(func() []store.Entry { return p.filtered() },
 			func(e store.Entry) string { return e.Hash },
 			p.row,
 		).Select(p.sel).
