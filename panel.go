@@ -144,6 +144,13 @@ func (p *Panel) Toggle() {
 	if p.list != nil {
 		p.list.ScrollTo(0, s.Start)
 	}
+	// 选择光标归位到数据源第一条(有过滤词时为过滤后第一条),
+	// 避免打开时高亮停留在上次会话的旧条目;列表为空则保持 sel 为空
+	if items := p.filtered(); len(items) > 0 {
+		p.sel.Set(items[0].Hash)
+	} else {
+		p.sel.Set("")
+	}
 	p.win.Show()
 	p.win.Focus() // Panel 窗口:取键盘但不激活 app,原前台 app 不失焦
 	log.Printf("面板: 显示(共 %d 条)", len(p.all.Peek()))
