@@ -78,8 +78,9 @@ func (p *Panel) SetupWindow() {
 		Panel:        true,
 		DisableFocus: true, // 永不取键盘,纯展示
 		Frameless:    true,
+		Transparent:  true, // 与面板窗一致:窗口背景层透明,材质不被挡
 		AlwaysOnTop:  true,
-		Vibrancy:     mygo.VibrancyPopover,
+		Vibrancy:     mygo.VibrancyGlass, // 整窗液态玻璃(macOS 26+,旧系统自动回落 popover/HUD)
 		CornerRadius: 10,
 		Content:      ui.View(p.tipView),
 	})
@@ -437,6 +438,17 @@ func fullText(e store.Entry) string {
 // tipView 详情预览窗视图:图片大图 / 文本全文(可滚动)。
 // 内容包在 Dynamic 里:tipOn/all 变化时整块重建(组件体读 signal 只读一次)。
 func (p *Panel) tipView() {
+	// 玻璃材质可见化:与面板窗同姿势(ui/vibrancy.go 官方文档),
+	// 材质可用时根背景透明,否则回落空 Attr 画主题背景。
+	c := ui.Current()
+	vibrant := c.Vibrancy()
+	c.Root().Style(s.Dynamic(func() s.Attr {
+		if vibrant.Get() {
+			return s.Background(s.Transparent)
+		}
+		return s.Attr{}
+	}))
+
 	ui.ScrollView().Style(s.Of(
 		s.Width(s.Fill), s.Height(s.Fill),
 		s.Padding(14),
