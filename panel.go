@@ -60,6 +60,7 @@ func (p *Panel) SetupWindow() {
 		Hidden:       true,
 		Panel:        true, // 悬浮所有 app/全屏之上,不进任务栏/Dock;显示时抢键盘不激活 app
 		Frameless:    true, // 无标题栏
+		Transparent:  true, // 窗口背景层透明;否则非透明层的底色仍挡住材质
 		AlwaysOnTop:  true,
 		Vibrancy:     mygo.VibrancyGlass, // 整窗液态玻璃(macOS 26+,旧系统自动回落 popover/HUD)
 		CornerRadius: 12,
@@ -237,6 +238,18 @@ func (p *Panel) view() {
 		func() string { return p.sel.Get() },
 		func(h, _ string) { p.updateTip(h) },
 	)
+
+	// 玻璃材质可见化:根元素默认画不透明主题背景,会把窗口材质整个盖住。
+	// 按 ui/vibrancy.go 官方姿势:材质可用时根背景透明,否则回落空 Attr(画主题背景)。
+	// view() 只跑一次,Dynamic 闭包常驻,材质变化经 Vibrancy 信号驱动。
+	c := ui.Current()
+	vibrant := c.Vibrancy()
+	c.Root().Style(s.Dynamic(func() s.Attr {
+		if vibrant.Get() {
+			return s.Background(s.Transparent)
+		}
+		return s.Attr{}
+	}))
 
 	ui.Column().Style(s.Of(
 		s.Width(s.Fill), s.Height(s.Fill),
