@@ -61,7 +61,7 @@ func (p *Panel) SetupWindow() {
 		Panel:        true, // 悬浮所有 app/全屏之上,不进任务栏/Dock;显示时抢键盘不激活 app
 		Frameless:    true, // 无标题栏
 		AlwaysOnTop:  true,
-		Vibrancy:     mygo.VibrancyHUD, // 毛玻璃
+		Vibrancy:     mygo.VibrancyGlass, // 整窗液态玻璃(macOS 26+,旧系统自动回落 popover/HUD)
 		CornerRadius: 12,
 		Content:      ui.View(p.view),
 	})
