@@ -1,4 +1,7 @@
 import { expect, open, test } from "nsh/test";
+import { ClipStackNative } from "clipstack-native";
+import { computePanelPosition } from "./src/anchor";
+import { parseClipboardExtra, snapshotToContent } from "./src/clipboard";
 import { filenameFromURL, relTime, truncate } from "./src/format";
 import { filterEntries, HistoryStore, makeEntry, type Entry } from "./src/store";
 import {
@@ -166,6 +169,102 @@ test("HistoryStore.imageSrc:按 hash 缓存 blob 的 file: URL", () => {
   expect(src?.endsWith("/abc.png")).toBe(true);
   expect(store.imageSrc(img)).toBe(src); // 同 hash 复用缓存
   expect(store.imageSrc({ ...img, kind: "text", reps: [] })).toBeNull();
+});
+
+test("clipboard_extra 解析与文本+HTML 多表示", () => {
+  expect(parseClipboardExtra('{"html":"<b>x</b>","concealed":false}')).toEqual({
+    html: "<b>x</b>",
+    concealed: false,
+  });
+  expect(parseClipboardExtra('{"html":null,"concealed":true}')).toEqual({ html: null, concealed: true });
+  expect(parseClipboardExtra('{"html":123}')).toEqual({ html: null, concealed: false });
+  expect(parseClipboardExtra("null")).toEqual({ html: null, concealed: false });
+
+  const both = snapshotToContent({ kind: "text", text: "hello", html: "<b>hello</b>" });
+  expect(both?.kind).toBe("text");
+  expect(both?.reps.map((r) => r.f)).toEqual(["public.utf8-plain-text", "public.html"]);
+  expect(makeEntry(both!).entry.preview).toBe("hello");
+  expect(makeEntry(both!).entry.reps).toHaveLength(2);
+
+  const htmlOnly = snapshotToContent({ kind: "html", html: "<p>only</p>" });
+  expect(htmlOnly?.kind).toBe("html");
+  expect(htmlOnly?.reps.map((r) => r.f)).toEqual(["public.html"]);
+  // 空白文本 + HTML 归为 html 条目
+  const fallback = snapshotToContent({ kind: "text", text: "   ", html: "<p>x</p>" });
+  expect(fallback?.kind).toBe("html");
+  expect(snapshotToContent({ kind: "text", text: " ", html: "  " })).toBeNull();
+});
+
+test("面板锚定:光标偏移、visibleBounds clamp 与多显示器", () => {
+  const visible = { origin: { x: 0, y: 0 }, size: { width: 1920, height: 1080 } };
+  const primary = { bounds: visible, visibleBounds: visible, primary: true };
+  // 无锚点 → 居中
+  expect(computePanelPosition(null, [primary])).toBe("center");
+  // px = x - 80, py = y + 10
+  expect(computePanelPosition({ x: 500, y: 300 }, [primary])).toEqual({ x: 420, y: 310 });
+  // 左上越界 → x 夹到 8;y 的 y+10=10 未越界
+  expect(computePanelPosition({ x: 10, y: 0 }, [primary])).toEqual({ x: 8, y: 10 });
+  // 右下越界 → 1920-480-8, 1080-480-8
+  expect(computePanelPosition({ x: 1900, y: 1070 }, [primary])).toEqual({ x: 1432, y: 592 });
+  // 任务栏占用底部 40px:按 visibleBounds 夹
+  const withTaskbar = {
+    bounds: visible,
+    visibleBounds: { origin: { x: 0, y: 0 }, size: { width: 1920, height: 1040 } },
+    primary: true,
+  };
+  expect(computePanelPosition({ x: 500, y: 1070 }, [withTaskbar])).toEqual({ x: 420, y: 552 });
+  // 右侧副屏(point 原点在主屏 1.5x 的 1706.67 处)
+  const right = {
+    bounds: { origin: { x: 1706.6667, y: 0 }, size: { width: 1920, height: 1080 } },
+    visibleBounds: { origin: { x: 1706.6667, y: 0 }, size: { width: 1920, height: 1080 } },
+    primary: false,
+  };
+  expect(computePanelPosition({ x: 2000, y: 100 }, [primary, right])).toEqual({ x: 1920, y: 110 });
+  // 左侧副屏负坐标
+  const left = {
+    bounds: { origin: { x: -1920, y: 0 }, size: { width: 1920, height: 1080 } },
+    visibleBounds: { origin: { x: -1920, y: 0 }, size: { width: 1920, height: 1080 } },
+    primary: false,
+  };
+  expect(computePanelPosition({ x: -1000, y: 100 }, [primary, left])).toEqual({ x: -1080, y: 110 });
+  expect(computePanelPosition({ x: -1915, y: 0 }, [primary, left])).toEqual({ x: -1912, y: 10 });
+});
+
+test("clipstack-native 扩展可调用", () => {
+  const extra = parseClipboardExtra(ClipStackNative.clipboardExtra());
+  expect(extra.html === null || typeof extra.html === "string").toBe(true);
+  expect(typeof extra.concealed).toBe("boolean");
+  expect(typeof ClipStackNative.clipboardSeq()).toBe("number");
+  const cursor = ClipStackNative.cursorPosition();
+  if (cursor !== null) {
+    expect(cursor).toHaveLength(2);
+    expect(Number.isFinite(cursor[0])).toBe(true);
+    expect(Number.isFinite(cursor[1])).toBe(true);
+  }
+  const caret = ClipStackNative.caretPosition();
+  if (caret !== null) {
+    expect(caret).toHaveLength(2);
+  }
+});
+
+test("defaultPosition 在打开那一刻取值(先定位再显示)", async () => {
+  const app = await open("./tests/anchor-harness.tsx", {
+    platform: "windows",
+    width: 1920,
+    height: 1080,
+  });
+  expect(app.windowIds()).not.toContain("panel");
+  await app.press("id:open-a");
+  await app.waitUntil(() => app.windowIds().includes("panel"));
+  expect(app.window("panel").state()?.bounds.origin).toEqual({ x: 400, y: 200 });
+
+  await app.press("id:close-panel");
+  await app.waitUntil(() => !app.windowIds().includes("panel"));
+
+  await app.press("id:open-b");
+  await app.waitUntil(() => app.windowIds().includes("panel"));
+  // 1920×1080 视口居中:(1920-480)/2=720, (1080-480)/2=300
+  expect(app.window("panel").state()?.bounds.origin).toEqual({ x: 720, y: 300 });
 });
 
 test("面板:输入框聚焦时键盘导航/过滤回落/Esc 清空再关闭", async () => {

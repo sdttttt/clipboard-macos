@@ -11,11 +11,20 @@
   },
   "capabilities": {
     "fs": {
-      "read": ["${dataDir}"],
-      "write": ["${dataDir}"]
+      "read": [
+        "${dataDir}"
+      ],
+      "write": [
+        "${dataDir}"
+      ]
     },
     "clipboard": true,
     "application": true,
     "windows": true
+  },
+  "dependencies": {
+    "clipstack-native": {
+      "path": "ext/clipstack-native"
+    }
   }
 }

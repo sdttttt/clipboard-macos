@@ -1,17 +1,17 @@
 // 剪贴板桥:读快照、写回、变更监听。
 //
-// nsh 0.11.1 的 Clipboard 没有"变更通知 / 序列号 / 读 HTML / 写文件列表"API(见规划)。
-// 本轮用纯 TSX 轮询实现 ClipboardSource;后续 Rust ext 提供 clipboard_seq() 后,
-// 换成同样实现 ClipboardSource 的原生源即可,App 侧无需改动。
+// 两种 ClipboardSource 实现:
+// - NativeClipboardSource(Windows 默认):用 ext/clipstack-native 的剪贴板序号做变更判断,
+//   变了才读内容;同时补 HTML(CF_HTML)与隐私标记。macOS 的 ext 分支暂为占位,不可用。
+// - PollingClipboardSource(其它平台回退):纯 TSX 300ms 轮询 + 内容 token 比对。
 //
-// 读取优先级与旧 Go readEntry 一致:文本 > (HTML,暂无 API) > 图片 > 文件列表。
-// 变更判断:每轮只按优先级探测到第一种内容(hasText → readText;否则 hasImage → readImage;
-// 否则 readFiles),比对 token 变了才取图片字节并交给上层入库,不会每轮同时 readText+readImage。
+// 读取优先级:文本(可带 HTML 双表示)> 仅 HTML > 图片 > 文件列表。
 
 import { Clipboard } from "nsh";
+import { ClipStackNative } from "clipstack-native";
 import { fileURLToPath } from "./format";
 import { encodeText, makeEntry, type NewEntry } from "./store";
-import type { Entry, EntryContent, EntryPayload, RepFormat } from "./types";
+import type { Entry, EntryContent, EntryPayload, Rep, RepFormat } from "./types";
 
 /** 默认轮询间隔(ms)。 */
 export const CLIPBOARD_POLL_INTERVAL_MS = 300;
@@ -36,14 +36,131 @@ export interface ClipboardSnapshot {
 }
 
 /**
- * 剪贴板变更源。当前是 PollingClipboardSource(纯 TSX 轮询);
- * 后续 Rust ext 用 clipboard_seq() 实现同一接口:poll() 先比 seq,变了才 snapshot。
+ * 剪贴板变更源。
+ * NativeClipboardSource:Windows 上用剪贴板序号;PollingClipboardSource:其它平台回退。
  */
 export interface ClipboardSource {
   /** 内容相对上次有变化时返回新快照,否则 null。首次调用只建立基线(不返回快照)。 */
   poll(): Promise<ClipboardSnapshot | null>;
   /** 以当前剪贴板内容重新建立基线(写回剪贴板后调用,避免把刚写回的内容再捕获一遍)。 */
   resync(): Promise<void>;
+}
+
+/** ext clipboard_extra() 解析结果。 */
+export interface ClipboardExtra {
+  html: string | null;
+  concealed: boolean;
+}
+
+/** 解析 ext 返回的 JSON;坏数据按无 HTML / 非隐私处理。 */
+export function parseClipboardExtra(raw: string): ClipboardExtra {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed === "object" && parsed !== null) {
+      const obj = parsed as { html?: unknown; concealed?: unknown };
+      return {
+        html: typeof obj.html === "string" ? obj.html : null,
+        concealed: obj.concealed === true,
+      };
+    }
+  } catch (err) {
+    console.warn("解析剪贴板附加信息失败:", err);
+  }
+  return { html: null, concealed: false };
+}
+
+/** 原生实现(Windows):poll 先比 clipboard_seq,没变直接返回 null;变了才读内容。 */
+export class NativeClipboardSource implements ClipboardSource {
+  private lastSeq: number | null = null;
+  private primed = false;
+  private lastError = "";
+
+  async poll(): Promise<ClipboardSnapshot | null> {
+    let seq: number;
+    try {
+      seq = ClipStackNative.clipboardSeq();
+    } catch (err) {
+      console.warn("读取剪贴板序号失败:", err);
+      return null;
+    }
+    if (!this.primed) {
+      this.primed = true;
+      this.lastSeq = seq;
+      return null;
+    }
+    if (seq === this.lastSeq) return null;
+    this.lastSeq = seq;
+    try {
+      const snapshot = await this.read();
+      this.lastError = "";
+      return snapshot;
+    } catch (err) {
+      // 读失败(剪贴板被占用等):清掉基线,下一轮重试;相同错误只记一次
+      const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+      if (message !== this.lastError) {
+        this.lastError = message;
+        console.warn("读取剪贴板失败:", message);
+      }
+      this.lastSeq = null;
+      return null;
+    }
+  }
+
+  resync(): Promise<void> {
+    this.primed = true;
+    try {
+      this.lastSeq = ClipStackNative.clipboardSeq();
+    } catch (err) {
+      this.lastSeq = null;
+      console.warn("同步剪贴板序号失败:", err);
+    }
+    return Promise.resolve();
+  }
+
+  private async read(): Promise<ClipboardSnapshot | null> {
+    const extra = parseClipboardExtra(ClipStackNative.clipboardExtra());
+    if (extra.concealed) {
+      console.log("剪贴板: 跳过受保护/隐私内容");
+      return null;
+    }
+    const html = extra.html !== null && extra.html.trim() !== "" ? extra.html : undefined;
+
+    if (await Clipboard.hasText()) {
+      const text = await Clipboard.readText();
+      if (text.trim() !== "") {
+        return { kind: "text", text, html };
+      }
+    }
+    if (html !== undefined) {
+      return { kind: "html", html };
+    }
+    const image = await readClipboardImage();
+    if (image) return { kind: "image", image };
+    const files = await Clipboard.readFiles();
+    if (files.length > 0) return { kind: "file_urls", files };
+    return null;
+  }
+}
+
+/** 读取剪贴板图片(含字节与格式嗅探);没有/失败返回 null。 */
+async function readClipboardImage(): Promise<ImageSnapshot | null> {
+  try {
+    if (!(await Clipboard.hasImage())) return null;
+    const image = await Clipboard.readImage();
+    if (!image) return null;
+    const bytes = await fetchImageBytes(image.url);
+    if (!bytes) return null;
+    return {
+      url: image.url,
+      width: image.size.width,
+      height: image.size.height,
+      mime: sniffImageMime(bytes, image.url),
+      bytes,
+    };
+  } catch (err) {
+    console.warn("读取剪贴板图片失败:", err);
+    return null;
+  }
 }
 
 interface ProbeResult {
@@ -244,8 +361,14 @@ export function snapshotToContent(snapshot: ClipboardSnapshot): EntryContent | n
   switch (snapshot.kind) {
     case "text":
       if (snapshot.text !== undefined && snapshot.text.trim() !== "") {
-        // 读 HTML 目前无 nsh API;后续 Rust ext 可追加 public.html 表示
-        return { kind: "text", reps: [{ f: "public.utf8-plain-text", data: encodeText(snapshot.text) }] };
+        const reps: Rep[] = [{ f: "public.utf8-plain-text", data: encodeText(snapshot.text) }];
+        if (snapshot.html !== undefined && snapshot.html.trim() !== "") {
+          reps.push({ f: "public.html", data: encodeText(snapshot.html) });
+        }
+        return { kind: "text", reps };
+      }
+      if (snapshot.html !== undefined && snapshot.html.trim() !== "") {
+        return { kind: "html", reps: [{ f: "public.html", data: encodeText(snapshot.html) }] };
       }
       return null;
     case "html":
@@ -281,7 +404,7 @@ export function snapshotToNewEntry(snapshot: ClipboardSnapshot): NewEntry | null
  * - 文本 + HTML:Clipboard.write({ text, html })
  * - 纯文本:Clipboard.writeText(text)
  * - 图片:PNG/JPEG/… 字节转 data: URL → Clipboard.writeImage
- * - 文件列表:nsh 暂无 writeFiles,退化为把本地路径按文本写回
+ * - 文件列表:ext write_files(CF_HDROP),失败退化为按文本写回路径
  * 返回是否写入成功(ClipboardWrite === "failed" 或抛异常算失败)。
  */
 export async function writeEntryToClipboard(entry: Entry, payload: EntryPayload): Promise<boolean> {
@@ -317,8 +440,14 @@ export async function writeEntryToClipboard(entry: Entry, payload: EntryPayload)
       return true;
     }
     if (payload.files && payload.files.length > 0) {
-      // TODO(ext): nsh 无 writeFiles API,先用文本路径兜底
       const paths = payload.files.map(fileURLToPath);
+      // 原生 CF_HDROP(Windows);不可用/失败时退化为文本路径
+      try {
+        if (ClipStackNative.writeFiles(paths)) return true;
+        console.warn("writeFiles 失败,退化为按文本写回文件路径");
+      } catch (err) {
+        console.warn("writeFiles 失败,退化为按文本写回文件路径:", err);
+      }
       const result = await Clipboard.writeText(paths.join("\n"));
       if (result === "failed") {
         console.warn("写回剪贴板失败(文件路径)");

@@ -2,14 +2,18 @@
 // 菜单栏/托盘常驻,全局热键 Alt+V 呼出弹出面板,剪贴板变更自动入库,搜索历史并写回剪贴板。
 
 import { colorScheme, computed, effect, keymap, mount, signal, untracked } from "nsh";
-import { Application, GlobalShortcut, Tray, Window, type WindowRef } from "nsh/desktop";
+import { Application, GlobalShortcut, Tray, Window, displays, type WindowRef } from "nsh/desktop";
+import { ClipStackNative } from "clipstack-native";
 import trayIcon from "./assets/tray.svg";
+import { computePanelPosition, type PanelPosition } from "./src/anchor";
 import {
   CLIPBOARD_POLL_INTERVAL_MS,
+  NativeClipboardSource,
   PollingClipboardSource,
   snapshotToNewEntry,
   startClipboardWatch,
   writeEntryToClipboard,
+  type ClipboardSource,
 } from "./src/clipboard";
 import { Panel } from "./src/Panel";
 import {
@@ -30,10 +34,13 @@ function App() {
   const selected = signal("");
   const panelOpen = signal(false);
   const panelWin = signal<WindowRef | null>(null);
+  const panelPos = signal<PanelPosition>("center");
   const colors = computed(() => (colorScheme() === "dark" ? DARK_THEME : LIGHT_THEME));
 
   const store = new HistoryStore(defaultHistoryDir());
-  const source = new PollingClipboardSource();
+  // Windows 用原生剪贴板序号(ext);其它平台 ext 暂为占位,回退纯 TSX 轮询
+  const source: ClipboardSource =
+    process.platform === "windows" ? new NativeClipboardSource() : new PollingClipboardSource();
   const filtered = computed(() => filterEntries(entries(), query()));
 
   const imageSrc = (entry: Entry) => store.imageSrc(entry);
@@ -61,7 +68,22 @@ function App() {
 
   const closePanel = () => panelOpen.set(false);
 
+  // 光标锚点:caret 优先 → cursor;都取不到返回 null(回退居中)
+  const currentAnchor = (): { x: number; y: number } | null => {
+    try {
+      const caret = ClipStackNative.caretPosition();
+      if (caret !== null && caret.length === 2) return { x: caret[0], y: caret[1] };
+      const cursor = ClipStackNative.cursorPosition();
+      if (cursor !== null && cursor.length === 2) return { x: cursor[0], y: cursor[1] };
+    } catch (err) {
+      console.warn("读取光标位置失败:", err);
+    }
+    return null;
+  };
+
   const openPanel = () => {
+    // 先算位置再打开:Window 的 defaultPosition 在打开那一刻取值,不闪
+    panelPos.set(computePanelPosition(currentAnchor(), displays()));
     const list = filtered();
     selected.set(list.length > 0 ? list[0].hash : "");
     panelOpen.set(true);
@@ -162,7 +184,7 @@ function App() {
         open={panelOpen()}
         onOpenChange={({ open }) => panelOpen.set(open)}
         defaultSize={{ width: 480, height: 480 }}
-        defaultPosition="center"
+        defaultPosition={panelPos()}
         transparent={true}
         taskbar={false}
         workspaces="all"
