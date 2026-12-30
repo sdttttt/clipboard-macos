@@ -38,9 +38,11 @@ function App() {
   const colors = computed(() => (colorScheme() === "dark" ? DARK_THEME : LIGHT_THEME));
 
   const store = new HistoryStore(defaultHistoryDir());
-  // Windows 用原生剪贴板序号(ext);其它平台 ext 暂为占位,回退纯 TSX 轮询
+  // Windows/macOS 用原生剪贴板序号(ext);其它平台 ext 暂为占位,回退纯 TSX 轮询
   const source: ClipboardSource =
-    process.platform === "windows" ? new NativeClipboardSource() : new PollingClipboardSource();
+    process.platform === "windows" || process.platform === "darwin"
+      ? new NativeClipboardSource()
+      : new PollingClipboardSource();
   const filtered = computed(() => filterEntries(entries(), query()));
 
   const imageSrc = (entry: Entry) => store.imageSrc(entry);
