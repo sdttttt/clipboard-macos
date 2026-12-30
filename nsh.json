@@ -1,0 +1,21 @@
+{
+  "name": "ClipStack",
+  "id": "dev.kms.clipstack",
+  "version": "0.3.0",
+  "build": 1,
+  "application": {
+    "quitMode": "explicit"
+  },
+  "macos": {
+    "activationPolicy": "accessory"
+  },
+  "capabilities": {
+    "fs": {
+      "read": ["${dataDir}"],
+      "write": ["${dataDir}"]
+    },
+    "clipboard": true,
+    "application": true,
+    "windows": true
+  }
+}

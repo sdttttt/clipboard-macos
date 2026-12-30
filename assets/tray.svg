@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none">
+  <!-- 纸质笔记本线稿:圆角本子外框 + 左侧四个装订圈 + 三行字线(第三行略短) -->
+  <rect x="8.5" y="4.5" width="15" height="23" rx="2.5" ry="2.5" stroke="#0f1219" stroke-width="1.15" />
+  <circle cx="7.6" cy="8.5" r="1.15" fill="#0f1219" />
+  <circle cx="7.6" cy="13" r="1.15" fill="#0f1219" />
+  <circle cx="7.6" cy="17.5" r="1.15" fill="#0f1219" />
+  <circle cx="7.6" cy="22" r="1.15" fill="#0f1219" />
+  <path d="M11.5 11.5h9" stroke="#0f1219" stroke-width="1" stroke-linecap="round" />
+  <path d="M11.5 14.5h9" stroke="#0f1219" stroke-width="1" stroke-linecap="round" />
+  <path d="M11.5 17.5h7.5" stroke="#0f1219" stroke-width="1" stroke-linecap="round" />
+</svg>

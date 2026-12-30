@@ -1,0 +1,174 @@
+// ClipStack — 剪贴板历史工具,nsh TSX 重写版。
+// 菜单栏/托盘常驻,全局热键 Alt+V 呼出弹出面板,剪贴板变更自动入库,搜索历史并写回剪贴板。
+
+import { colorScheme, computed, effect, keymap, mount, signal, untracked } from "nsh";
+import { Application, GlobalShortcut, Tray, Window } from "nsh/desktop";
+import trayIcon from "./assets/tray.svg";
+import {
+  CLIPBOARD_POLL_INTERVAL_MS,
+  PollingClipboardSource,
+  snapshotToNewEntry,
+  startClipboardWatch,
+  writeEntryToClipboard,
+} from "./src/clipboard";
+import { Panel } from "./src/Panel";
+import {
+  defaultHistoryDir,
+  filterEntries,
+  HistoryStore,
+  ItemTooLargeError,
+  type Entry,
+} from "./src/store";
+import { DARK_THEME, LIGHT_THEME } from "./src/theme";
+
+function App() {
+  const entries = signal<Entry[]>([]);
+  const query = signal("");
+  const selected = signal("");
+  const panelOpen = signal(false);
+  const colors = computed(() => (colorScheme() === "dark" ? DARK_THEME : LIGHT_THEME));
+
+  const store = new HistoryStore(defaultHistoryDir());
+  const source = new PollingClipboardSource();
+  const filtered = computed(() => filterEntries(entries(), query()));
+
+  // 选中跟随过滤结果:选中项被滤掉时回落到第一条,列表为空清空选中
+  effect(() => {
+    const list = filtered();
+    const current = untracked(selected);
+    if (list.length === 0) {
+      if (current !== "") selected.set("");
+    } else if (!list.some((e) => e.hash === current)) {
+      selected.set(list[0].hash);
+    }
+  });
+
+  const closePanel = () => panelOpen.set(false);
+
+  const openPanel = () => {
+    const list = filtered();
+    selected.set(list.length > 0 ? list[0].hash : "");
+    panelOpen.set(true);
+  };
+
+  const togglePanel = () => {
+    if (panelOpen()) closePanel();
+    else openPanel();
+  };
+
+  const removeEntry = async (hash: string) => {
+    try {
+      entries.set(await store.delete(hash));
+    } catch (err) {
+      console.warn("删除条目失败:", err);
+    }
+  };
+
+  // 激活条目:写回剪贴板 → bump → 隐藏面板(不模拟 Ctrl+V,粘贴由用户手动完成)
+  const useEntry = async (hash: string) => {
+    const entry = entries().find((e) => e.hash === hash);
+    if (entry) {
+      try {
+        const payload = await store.loadPayload(hash);
+        if (!payload) {
+          console.warn("无法读取条目内容:", hash);
+        } else {
+          const written = await writeEntryToClipboard(entry, payload);
+          if (written) await source.resync();
+        }
+        entries.set(await store.bump(hash));
+      } catch (err) {
+        console.warn("使用条目失败:", err);
+      }
+    }
+    closePanel();
+  };
+
+  // 初始加载历史 + 启动剪贴板轮询(先建立基线,之后有变化才入库)
+  let stopWatch: (() => void) | null = null;
+  store
+    .load()
+    .then((list) => {
+      entries.set(list);
+      if (!store.persistent) console.warn("无 dataDir,历史仅保存在内存");
+      stopWatch = startClipboardWatch(
+        source,
+        async (snapshot) => {
+          let built;
+          try {
+            built = snapshotToNewEntry(snapshot);
+          } catch (err) {
+            console.warn("构造条目失败:", err);
+            return;
+          }
+          if (!built) return;
+          try {
+            entries.set(await store.insertOrBump(built));
+          } catch (err) {
+            if (err instanceof ItemTooLargeError) console.warn("内容过大,不入库:", err.message);
+            else console.warn("入库失败:", err);
+          }
+        },
+        CLIPBOARD_POLL_INTERVAL_MS,
+      );
+    })
+    .catch((err) => console.warn("打开历史库失败:", err));
+
+  Application.on("quit", () => {
+    stopWatch?.();
+    stopWatch = null;
+  });
+
+  Tray.set({
+    icon: trayIcon,
+    tooltip: `ClipStack — 剪贴板历史(${keymap.label("alt+v")})`,
+    onClick: togglePanel,
+    menu: [
+      { label: "显示面板", shortcut: "alt+v", onSelect: togglePanel },
+      { type: "separator" },
+      { label: "退出 ClipStack", onSelect: () => Application.quit() },
+    ],
+  });
+
+  GlobalShortcut.register("alt+v", togglePanel)
+    .then((ok) => {
+      if (!ok) console.warn("注册全局热键失败: alt+v 已被占用或不可用");
+    })
+    .catch((err) => console.warn("注册全局热键失败:", err));
+
+  return (
+    <Window
+      id="panel"
+      kind="popup"
+      title="ClipStack"
+      open={panelOpen()}
+      onOpenChange={({ open }) => panelOpen.set(open)}
+      defaultSize={{ width: 480, height: 480 }}
+      defaultPosition="center"
+      transparent={true}
+      taskbar={false}
+      workspaces="all"
+      focusable={true}
+      activate={true}
+      closeOnBlur={true}
+      // Esc 由 Panel 的 keymap 接管:搜索词非空先清空,为空才关面板
+      closeOnEscape={false}
+    >
+      <Panel
+        filtered={filtered}
+        query={query}
+        selected={selected}
+        colors={colors}
+        onUse={(hash) => {
+          void useEntry(hash);
+        }}
+        onDelete={(hash) => {
+          void removeEntry(hash);
+        }}
+        onClose={closePanel}
+      />
+    </Window>
+  );
+}
+
+mount(App);
