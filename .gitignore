@@ -1,4 +1,5 @@
 target/
 .nsh/
+build/
 *.log
 .DS_Store

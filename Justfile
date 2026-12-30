@@ -16,18 +16,18 @@ check:
 test:
     nsh test
 
-# 构建到 .nsh/out
+# 构建到 build/
 build:
-    nsh build
+    nsh build -o build
 
-# 打包 macOS 产物（只能在 macOS 上跑；首次会从源码编译 release runner，较久）
+# 打包 macOS 产物到 build/（只能在 macOS 上跑；首次会从源码编译 release runner，较久）
 package-macos:
-    nsh package --target macos
+    nsh package --target macos -o build
 
-# 打包 Windows 产物（有 cargo 时从源码编译 release runner，首次较久）
+# 打包 Windows 产物到 build/（有 cargo 时从源码编译 release runner，首次较久）
 package-windows:
-    nsh package --target windows
+    nsh package --target windows -o build
 
 # 清理构建产物
 clean:
-    rm -rf .nsh/out
+    rm -rf build
