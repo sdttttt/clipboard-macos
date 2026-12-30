@@ -2,7 +2,7 @@
 // 菜单栏/托盘常驻,全局热键 Alt+V 呼出弹出面板,剪贴板变更自动入库,搜索历史并写回剪贴板。
 
 import { colorScheme, computed, effect, keymap, mount, signal, untracked } from "nsh";
-import { Application, GlobalShortcut, Tray, Window } from "nsh/desktop";
+import { Application, GlobalShortcut, Tray, Window, type WindowRef } from "nsh/desktop";
 import trayIcon from "./assets/tray.svg";
 import {
   CLIPBOARD_POLL_INTERVAL_MS,
@@ -18,19 +18,35 @@ import {
   HistoryStore,
   ItemTooLargeError,
   type Entry,
+  type EntryPayload,
 } from "./src/store";
 import { DARK_THEME, LIGHT_THEME } from "./src/theme";
+import { shouldShowTip } from "./src/tip";
+import { TipWindow } from "./src/TipWindow";
 
 function App() {
   const entries = signal<Entry[]>([]);
   const query = signal("");
   const selected = signal("");
   const panelOpen = signal(false);
+  const panelWin = signal<WindowRef | null>(null);
   const colors = computed(() => (colorScheme() === "dark" ? DARK_THEME : LIGHT_THEME));
 
   const store = new HistoryStore(defaultHistoryDir());
   const source = new PollingClipboardSource();
   const filtered = computed(() => filterEntries(entries(), query()));
+
+  const imageSrc = (entry: Entry) => store.imageSrc(entry);
+  const loadPayload = (hash: string): Promise<EntryPayload | null> => store.loadPayload(hash);
+
+  // 详情预览窗目标:面板打开且选中条目为图片或超长文本时显示;面板关闭(含失焦)即隐藏
+  const tipTarget = computed<Entry | null>(() => {
+    if (!panelOpen()) return null;
+    const current = selected();
+    const entry = entries().find((e) => e.hash === current);
+    if (!entry) return null;
+    return shouldShowTip(entry) ? entry : null;
+  });
 
   // 选中跟随过滤结果:选中项被滤掉时回落到第一条,列表为空清空选中
   effect(() => {
@@ -137,37 +153,48 @@ function App() {
     .catch((err) => console.warn("注册全局热键失败:", err));
 
   return (
-    <Window
-      id="panel"
-      kind="popup"
-      title="ClipStack"
-      open={panelOpen()}
-      onOpenChange={({ open }) => panelOpen.set(open)}
-      defaultSize={{ width: 480, height: 480 }}
-      defaultPosition="center"
-      transparent={true}
-      taskbar={false}
-      workspaces="all"
-      focusable={true}
-      activate={true}
-      closeOnBlur={true}
-      // Esc 由 Panel 的 keymap 接管:搜索词非空先清空,为空才关面板
-      closeOnEscape={false}
-    >
-      <Panel
-        filtered={filtered}
-        query={query}
-        selected={selected}
+    <>
+      <Window
+        id="panel"
+        kind="popup"
+        title="ClipStack"
+        ref={(node) => panelWin.set(node)}
+        open={panelOpen()}
+        onOpenChange={({ open }) => panelOpen.set(open)}
+        defaultSize={{ width: 480, height: 480 }}
+        defaultPosition="center"
+        transparent={true}
+        taskbar={false}
+        workspaces="all"
+        focusable={true}
+        activate={true}
+        closeOnBlur={true}
+        // Esc 由 Panel 的 keymap 接管:搜索词非空先清空,为空才关面板
+        closeOnEscape={false}
+      >
+        <Panel
+          filtered={filtered}
+          query={query}
+          selected={selected}
+          colors={colors}
+          imageSrc={imageSrc}
+          onUse={(hash) => {
+            void useEntry(hash);
+          }}
+          onDelete={(hash) => {
+            void removeEntry(hash);
+          }}
+          onClose={closePanel}
+        />
+      </Window>
+      <TipWindow
+        target={tipTarget}
+        panelWin={panelWin}
         colors={colors}
-        onUse={(hash) => {
-          void useEntry(hash);
-        }}
-        onDelete={(hash) => {
-          void removeEntry(hash);
-        }}
-        onClose={closePanel}
+        imageSrc={imageSrc}
+        loadPayload={loadPayload}
       />
-    </Window>
+    </>
   );
 }
 

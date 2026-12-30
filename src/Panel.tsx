@@ -25,6 +25,8 @@ export interface PanelProps {
   /** 选中条目的 hash。 */
   selected: Signal<string>;
   colors: Accessor<ThemeColors>;
+  /** 图片条目的本地 src(行内缩略图用)。 */
+  imageSrc: (entry: Entry) => string | null;
   onUse: (hash: string) => void;
   onDelete: (hash: string) => void;
   onClose: () => void;
@@ -179,6 +181,7 @@ export function Panel(props: PanelProps) {
             selectedHash={props.selected}
             colors={props.colors}
             now={now}
+            imageSrc={props.imageSrc}
             onPress={() => {
               const hash = item().hash;
               props.selected.set(hash);

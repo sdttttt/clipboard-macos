@@ -1,6 +1,14 @@
 import { expect, open, test } from "nsh/test";
 import { filenameFromURL, relTime, truncate } from "./src/format";
 import { filterEntries, HistoryStore, makeEntry, type Entry } from "./src/store";
+import {
+  computeTipPosition,
+  shouldShowTip,
+  tipTextFromPayload,
+  truncateTipText,
+  TIP_TEXT_MAX_BYTES,
+  TIP_TRUNCATED_SUFFIX,
+} from "./src/tip";
 
 test("relTime 文案与旧版一致", () => {
   const now = 1_700_000_000_000;
@@ -85,6 +93,81 @@ test("HistoryStore:去重 bump、pinned 优先排序、删除与 500 条淘汰",
   expect(list.some((e) => e.preview === "item500")).toBe(true);
 });
 
+test("预览触发:图片或纯文本 rune 数 > 80", () => {
+  const mk = (kind: Entry["kind"], preview: string): Entry => ({
+    hash: "x",
+    kind,
+    preview,
+    createdAt: 0,
+    lastUsedAt: 0,
+    useCount: 0,
+    pinned: false,
+    reps: [],
+  });
+  expect(shouldShowTip(mk("text", "a".repeat(80)))).toBe(false);
+  expect(shouldShowTip(mk("text", "a".repeat(81)))).toBe(true);
+  expect(shouldShowTip(mk("text", "字".repeat(81)))).toBe(true);
+  expect(shouldShowTip(mk("image", "图片 10×10"))).toBe(true);
+  expect(shouldShowTip(mk("html", "a".repeat(200)))).toBe(false);
+  expect(shouldShowTip(mk("file_urls", "a".repeat(200)))).toBe(false);
+});
+
+test("预览全文:html 回退与 20KiB UTF-8 截断", () => {
+  expect(tipTextFromPayload(null)).toBe("");
+  expect(tipTextFromPayload({ text: "plain", html: "<b>plain</b>" })).toBe("plain");
+  expect(tipTextFromPayload({ html: "<p>only html</p>" })).toBe("<p>only html</p>");
+  expect(tipTextFromPayload({ text: "", html: "<p>fallback</p>" })).toBe("<p>fallback</p>");
+  // 未超限:原样返回
+  const exact = "a".repeat(TIP_TEXT_MAX_BYTES);
+  expect(truncateTipText(exact)).toBe(exact);
+  // 超限:截断 + 后缀
+  const over = truncateTipText("a".repeat(TIP_TEXT_MAX_BYTES + 1));
+  expect(over).toBe("a".repeat(TIP_TEXT_MAX_BYTES) + TIP_TRUNCATED_SUFFIX);
+  // 多字节边界:20479 个 'a' + 3 字节汉字 → 汉字整个丢弃,不产生乱码
+  const cjk = truncateTipText("a".repeat(TIP_TEXT_MAX_BYTES - 1) + "汉");
+  expect(cjk).toBe("a".repeat(TIP_TEXT_MAX_BYTES - 1) + TIP_TRUNCATED_SUFFIX);
+  expect(cjk.includes("\ufffd")).toBe(false);
+});
+
+test("预览窗定位:左侧优先、左侧放不下改右侧、clamp 到 visibleBounds", () => {
+  const visible = { origin: { x: 0, y: 0 }, size: { width: 1920, height: 1080 } };
+  const panel = (x: number, y: number) => ({ origin: { x, y }, size: { width: 480, height: 480 } });
+  // 常规:左侧 12px、上缘 +16
+  expect(computeTipPosition(panel(600, 300), visible)).toEqual({ x: 248, y: 316 });
+  // 左侧放不下(x - 340 - 12 < 8)→ 右侧 面板x + 480 + 12
+  expect(computeTipPosition(panel(100, 300), visible)).toEqual({ x: 592, y: 316 });
+  // y 下越界 → clamp 到 1080 - 400 - 8 = 672
+  expect(computeTipPosition(panel(600, 900), visible).y).toBe(672);
+  // y 上越界 → clamp 到 8;x 右越界 → clamp 到 1920 - 340 - 8 = 1572
+  expect(computeTipPosition(panel(1900, -100), visible)).toEqual({ x: 1548, y: 8 });
+  // 窄屏:改放右侧后仍越界 → clamp 到 600 - 340 - 8 = 252
+  const narrow = { origin: { x: 0, y: 0 }, size: { width: 600, height: 1080 } };
+  expect(computeTipPosition(panel(5, 300), narrow)).toEqual({ x: 252, y: 316 });
+  // 副屏负坐标(可见区 x: -1920..0)
+  const second = { origin: { x: -1920, y: 0 }, size: { width: 1920, height: 1080 } };
+  expect(computeTipPosition(panel(-1000, 100), second)).toEqual({ x: -1352, y: 116 });
+  expect(computeTipPosition(panel(-1800, 100), second)).toEqual({ x: -1308, y: 116 });
+});
+
+test("HistoryStore.imageSrc:按 hash 缓存 blob 的 file: URL", () => {
+  const store = new HistoryStore("C:/data");
+  const img: Entry = {
+    hash: "abc",
+    kind: "image",
+    preview: "图片 1×1",
+    createdAt: 0,
+    lastUsedAt: 0,
+    useCount: 0,
+    pinned: false,
+    reps: [{ f: "public.png", size: 1 }],
+  };
+  const src = store.imageSrc(img);
+  expect(src?.startsWith("file:///")).toBe(true);
+  expect(src?.endsWith("/abc.png")).toBe(true);
+  expect(store.imageSrc(img)).toBe(src); // 同 hash 复用缓存
+  expect(store.imageSrc({ ...img, kind: "text", reps: [] })).toBeNull();
+});
+
 test("面板:输入框聚焦时键盘导航/过滤回落/Esc 清空再关闭", async () => {
   const app = await open("./tests/panel-harness.tsx", { platform: "windows" });
   expect(app.texts()).toContain("Hello clipboard");
@@ -136,4 +219,46 @@ test("面板:Enter 激活选中项、mod+1..9 直选、mod+backspace 删除", as
   await app2.keyboard.press("mod+2");
   await app2.waitUntil(() => app2.storage().used === "h2");
   expect(app2.windowIds()).not.toContain("panel");
+});
+
+test("图片条目行内缩略图:仅图片行渲染 40×40 Image", async () => {
+  const app = await open("./tests/panel-harness.tsx", { platform: "windows" });
+  expect(app.shows("id:thumb-h3")).toBe(true);
+  expect(app.shows("id:thumb-h1")).toBe(false);
+  expect(app.shows("id:thumb-h4")).toBe(false);
+});
+
+test("详情预览窗:图片/长文本触发,不抢焦点,随选中与面板关闭", async () => {
+  const app = await open("./tests/panel-harness.tsx", {
+    platform: "windows",
+    width: 1920,
+    height: 1080,
+  });
+  expect(app.windowIds()).toContain("panel");
+  expect(app.windowIds()).not.toContain("tip"); // h1 短文本不触发
+
+  await app.keyboard.press("down"); // h2 html:不触发
+  expect(app.windowIds()).not.toContain("tip");
+
+  await app.keyboard.press("down"); // h3 图片:打开预览窗
+  await app.waitUntil(() => app.windowIds().includes("tip"));
+  expect(app.window("panel").state()?.focused).toBe(true);
+  expect(app.window("tip").state()?.focused).toBe(false);
+  // 面板 600,300 480×480;屏幕 1920×1080 → 左侧 x=248, y=316
+  expect(app.window("tip").state()?.bounds.origin).toEqual({ x: 248, y: 316 });
+  expect(app.shows("id:tip-image")).toBe(true);
+
+  await app.keyboard.press("down"); // h4 文件:不触发,预览窗关闭
+  await app.waitUntil(() => !app.windowIds().includes("tip"));
+
+  await app.keyboard.press("down"); // h5 长文本:打开预览窗显示全文
+  await app.waitUntil(() => app.windowIds().includes("tip"));
+  await app.waitUntil(() => app.shows("id:tip-text"));
+  expect(app.texts("id:tip-text").join("")).toContain("第二行内容");
+  expect(app.window("panel").state()?.focused).toBe(true);
+  expect(app.window("tip").state()?.focused).toBe(false);
+
+  await app.keyboard.press("escape"); // 搜索词为空 → 关面板
+  await app.waitUntil(() => !app.windowIds().includes("panel"));
+  expect(app.windowIds()).not.toContain("tip");
 });

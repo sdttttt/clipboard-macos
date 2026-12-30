@@ -10,6 +10,7 @@
 import { createHash } from "crypto";
 import { mkdir, readFile, unlink, writeFile } from "fs/promises";
 import { join } from "path";
+import { pathToFileURL } from "url";
 import { filenameFromURL, truncate } from "./format";
 import type { Entry, EntryContent, EntryPayload, Rep, RepFormat, RepMeta } from "./types";
 
@@ -176,6 +177,7 @@ export class HistoryStore {
   private readonly dir: string | null;
   private entries: Entry[] = [];
   private queue: Promise<unknown> = Promise.resolve();
+  private imageSrcCache = new Map<string, string | null>();
 
   /** dir 为 null 时不落盘(仅内存,供 headless 测试等无 dataDir 的场景)。 */
   constructor(dir: string | null) {
@@ -276,6 +278,24 @@ export class HistoryStore {
       }
       return this.entries.slice();
     });
+  }
+
+  /** 图片条目的本地 src(file: URL,指向 blobs/<hash>.<ext>),按 hash 缓存;非图片/无磁盘返回 null。 */
+  imageSrc(entry: Entry): string | null {
+    if (this.dir === null) return null;
+    const rep = entry.reps.find((r) => isImageFormat(r.f));
+    if (rep === undefined) return null;
+    const cached = this.imageSrcCache.get(entry.hash);
+    if (cached !== undefined) return cached;
+    const path = this.blobPath(entry.hash, rep.f);
+    let src: string;
+    try {
+      src = pathToFileURL(path).href;
+    } catch {
+      src = path;
+    }
+    this.imageSrcCache.set(entry.hash, src);
+    return src;
   }
 
   /** 读取条目的完整内容(按需读 blobs)。 */
