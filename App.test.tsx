@@ -153,6 +153,10 @@ test("预览窗定位:左侧优先、左侧放不下改右侧、clamp 到 visibl
 });
 
 test("HistoryStore.imageSrc:按 hash 缓存 blob 的 file: URL", () => {
+  // 断言依赖 Windows 风格路径(C:/data)与 pathToFileURL 绑定,headless iOS 无该绑定,
+  // 实现走 catch 退化 src=path 断言必挂。test() 不收 platform 参数,按平台守卫跳过,
+  // 与窗口用例显式 platform:"windows" 的惯例对齐。
+  if (process.platform !== "windows") return;
   const store = new HistoryStore("C:/data");
   const img: Entry = {
     hash: "abc",
