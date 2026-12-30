@@ -57,7 +57,7 @@ mod imp {
     use objc2::rc::Retained;
     use objc2::runtime::ProtocolObject;
     use objc2_app_kit::{NSPasteboard, NSPasteboardTypeHTML, NSPasteboardWriting};
-    use objc2_foundation::{NSArray, NSString, NSURL};
+    use objc2_foundation::{ns_string, NSArray, NSString, NSURL};
 
     // objc2 系 crate 不自动链接系统 framework,这里补上(类符号与 AX/CG C 符号都在这些库里)。
     #[link(name = "AppKit", kind = "framework")]
@@ -186,7 +186,9 @@ mod imp {
             attribute: CFTypeRef,
             value: *mut *mut c_void,
         ) -> i32;
-        fn AXUIElementCopyAttributeValueWithParameter(
+        // 老名字 `AXUIElementCopyAttributeValueWithParameter` 不在任何 tbd 里(链接失败),
+        // 用同签名的现代名(10.3 起)。
+        fn AXUIElementCopyParameterizedAttributeValue(
             element: AXUIElementRef,
             attribute: CFTypeRef,
             parameter: AXValueRef,
@@ -194,10 +196,10 @@ mod imp {
         ) -> i32;
         fn AXValueCreate(value_type: u32, value_ptr: *const c_void) -> AXValueRef;
         fn AXValueGetValue(value: AXValueRef, value_type: u32, value_ptr: *mut c_void) -> u8;
-        static kAXFocusedUIElementAttribute: CFTypeRef;
-        static kAXSelectedTextRangeAttribute: CFTypeRef;
-        static kAXBoundsForRangeParameterizedAttribute: CFTypeRef;
     }
+    // 注意:kAX*Attribute 常量在 AXAttributeConstants.h 里是 `#define ... CFSTR("AX…")` 宏,
+    // 不是任何 framework 的导出符号(全 SDK 的 tbd 都没有),不能 extern static 引用,
+    // 要用 ns_string! 生成等价的编译期 CFString 常量(NSString 与 CFStringRef 同布局)。
 
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
@@ -225,7 +227,7 @@ mod imp {
             let mut focused: *mut c_void = ptr::null_mut();
             let mut err = AXUIElementCopyAttributeValue(
                 syswide,
-                kAXFocusedUIElementAttribute,
+                ptr::from_ref(ns_string!("AXFocusedUIElement")).cast(),
                 &mut focused,
             );
             CFRelease(syswide);
@@ -236,7 +238,7 @@ mod imp {
             let mut range_value: *mut c_void = ptr::null_mut();
             err = AXUIElementCopyAttributeValue(
                 focused,
-                kAXSelectedTextRangeAttribute,
+                ptr::from_ref(ns_string!("AXSelectedTextRange")).cast(),
                 &mut range_value,
             );
             if err != K_AX_ERROR_SUCCESS || range_value.is_null() {
@@ -261,9 +263,9 @@ mod imp {
                 return None;
             }
             let mut bounds_value: *mut c_void = ptr::null_mut();
-            err = AXUIElementCopyAttributeValueWithParameter(
+            err = AXUIElementCopyParameterizedAttributeValue(
                 focused,
-                kAXBoundsForRangeParameterizedAttribute,
+                ptr::from_ref(ns_string!("AXBoundsForRange")).cast(),
                 parameter,
                 &mut bounds_value,
             );
