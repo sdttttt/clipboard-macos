@@ -12,47 +12,84 @@ permissions:
   contents: write # 打 tag 触发时用于创建 release
 
 jobs:
-  build:
-    runs-on: macos-latest # arm64
+  windows:
+    runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
+      - uses: native-shell/setup-nsh@v1
+
+      - name: Check
+        run: nsh check
 
       - name: Test
-        run: go test ./...
+        run: nsh test
 
-      - name: Vet
-        run: go vet ./...
-
-      # runner 自带完整 Xcode,swiftc 可用;ad-hoc 签名无需证书
-      - name: Bundle
-        run: ./scripts/bundle.sh
-
-      - name: Smoke
-        run: |
-          test -x build/ClipStack.app/Contents/MacOS/ClipStack
-          test -x build/ClipStack.app/Contents/MacOS/ClipStackHelper
-          test -f build/ClipStack.app/Contents/Resources/AppIcon.icns
-          codesign -dv build/ClipStack.app
-
-      - name: Zip
-        run: cd build && zip -qry "ClipStack-${GITHUB_REF_NAME}-macos-arm64.zip" ClipStack.app
+      - name: Package
+        run: nsh package --target windows
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ClipStack-macos-arm64
-          path: build/ClipStack-*-macos-arm64.zip
+          name: ClipStack-windows
+          path: |
+            .nsh/out/ClipStack.zip
+            .nsh/out/ClipStack-setup.exe
           if-no-files-found: error
 
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # release 已存在(如手动发布过)时退化为上传覆盖
-          gh release create "${GITHUB_REF_NAME}" build/ClipStack-*-macos-arm64.zip --generate-notes --title "${GITHUB_REF_NAME}" ||
-          gh release upload "${GITHUB_REF_NAME}" build/ClipStack-*-macos-arm64.zip --clobber
+          files=(.nsh/out/ClipStack.zip)
+          if [ -f .nsh/out/ClipStack-setup.exe ]; then
+            files+=(.nsh/out/ClipStack-setup.exe)
+          fi
+          gh release create "${GITHUB_REF_NAME}" "${files[@]}" --generate-notes --title "${GITHUB_REF_NAME}" ||
+          gh release upload "${GITHUB_REF_NAME}" "${files[@]}" --clobber
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: native-shell/setup-nsh@v1
+
+      - name: Check
+        run: nsh check
+
+      - name: Test
+        run: nsh test
+
+      # ad-hoc 签名:本机可直接运行,并产出更新归档(*.tar.gz)
+      - name: Package
+        run: nsh package --target macos --sign -
+
+      - name: Archive app
+        run: ditto -c -k --keepParent .nsh/out/ClipStack.app .nsh/out/ClipStack-macos.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClipStack-macos
+          path: |
+            .nsh/out/ClipStack-macos.zip
+            .nsh/out/*.tar.gz
+          if-no-files-found: error
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # release 已存在(如手动发布过)时退化为上传覆盖
+          files=(.nsh/out/ClipStack-macos.zip)
+          for f in .nsh/out/*.tar.gz; do
+            if [ -f "$f" ]; then files+=("$f"); fi
+          done
+          gh release create "${GITHUB_REF_NAME}" "${files[@]}" --generate-notes --title "${GITHUB_REF_NAME}" ||
+          gh release upload "${GITHUB_REF_NAME}" "${files[@]}" --clobber
