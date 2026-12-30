@@ -1,0 +1,4 @@
+# 工具链唯一事实来源：CI（jdx/mise-action）与本地 mise 都按此安装
+[tools]
+nsh = "0.11.1"   # nsh CLI（github:longbridge/nsh）；必须与 ext/clipstack-native 的 nsh-core 版本一致
+rust = "1.100"   # cargo（编译 ext/clipstack-native 与 release runner）
